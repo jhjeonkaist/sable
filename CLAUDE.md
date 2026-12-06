@@ -42,12 +42,14 @@ Reply in **Korean**. Code, comments, docs and commit messages in this repository
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate      # Python >= 3.11
-pip install -e ".[kernel]" langgraph langchain-openai langchain-anthropic pandas tqdm pytest ruff
+pip install --no-cache-dir -e ".[kernel]" langgraph langchain-openai langchain-anthropic pandas tqdm pytest ruff
 pytest tests/test_sable_eval.py tests/test_skills.py tests/test_executor.py -q
 ruff check biomni/skills biomni/exec sable_eval tests/test_*.py --select E,F,W --ignore E501
 ```
 
-Creating `A1` directly downloads an 11 GB data lake unless you pass `expected_data_lake_files=[]`. The eval harness and tests already do.
+Creating `A1` directly downloads an 11 GB data lake unless you pass `expected_data_lake_files=[]`. The eval harness and tests already do. **Never download the data lake** on this machine without asking the user.
+
+Disk space may be limited. Install with `pip install --no-cache-dir ...` and don't install extras the task doesn't need (the `gradio` extra, Biomni's full `biomni_env` conda environment). The sable setup above needs about 450 MB for the venv plus a few MB for the repo; eval runs add tens of MB of work directories and logs under `--workdir`.
 
 ## Current status (2026-12-06)
 
