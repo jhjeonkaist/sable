@@ -113,6 +113,18 @@ Status: implemented, off by default (`executor="kernel"` or `BIOMNI_EXECUTOR=ker
 **Downstream**
 Set `BIOMNI_EXECUTOR=kernel`. Then check each tool the subclass registers: does it read credentials from the environment (add a passthrough pattern), is it a module-level importable function (best), and does it rely on objects created in the agent process (those must be importable or re-created in the kernel, e.g. with `startup_code`). If the service runs many agents in one process, close each agent when its session ends (`agent.close()`), or kernels accumulate until process exit.
 
+### Step 3a: loop guards
+Status: implemented, off by default (`loop_guard=True` / `BIOMNI_LOOP_GUARD=1`; `max_output_tokens=N` / `BIOMNI_MAX_OUTPUT_TOKENS`). Ordered first because of the first real-model comparison (`docs/sable/evals/2026-12-06-inkling-2-mini.md`): 6% of calls ran to the 8,192-token output cap, took 80% of generation time and caused 3 of 4 failures, and once a task ran away its retries ran away too.
+
+**What changed**
+- `max_output_tokens`: per-call output cap, applied by copying the model with a new `max_tokens` for each agent turn; the configured `self.llm` is untouched. With reasoning models the cap includes reasoning tokens.
+- `loop_guard`: when a reply has no valid `<execute>` or `<solution>` tag, the history keeps only a short stub (`[Previous reply discarded: ...] It began: <first 300 chars>`) instead of the whole reply; the reply's size, finish reason and token counts go to `self.rejected_replies` (reset each run) and are printed; after `max_consecutive_malformed` (default 3) such replies in a row, the run ends.
+- `sable_eval`: `--loop-guard`, `--max-output-tokens`; results now record `rejected_replies`, up to three `rejected_samples`, and `capped_calls` (calls that ended with `finish_reason == "length"`).
+
+**Upstream bug found, deliberately left in the default path.** A1's own "end after two parse errors" never fires: it counts the correction text in assistant messages, but the correction is appended as a user message. Fixing it as written would end runs after two non-consecutive errors, which would have failed several tasks that recovered in the first comparison. The guard counts consecutive errors instead.
+
+**Downstream:** set `BIOMNI_LOOP_GUARD=1`, and `BIOMNI_MAX_OUTPUT_TOKENS` to a cap above the longest useful reply seen in your logs (check `rejected_replies` and `capped_calls` in a regression run first).
+
 ### Step 3: loop modernization
 - `action_protocol="xml" | "tools"`: keep the XML protocol and add a native tool-calling protocol (`execute_code`, `load_skill`, `finish`). Choose per model; the eval decides.
 - Context compaction: when the conversation passes a token threshold, older execute/observe pairs are summarised and large outputs are written to files the agent can reopen.
@@ -132,6 +144,8 @@ Set `BIOMNI_EXECUTOR=kernel`. Then check each tool the subclass registers: does 
 |---|---|---|---|
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |
 | 2026-12-06 | — | Fixed upstream bug: `KnowHowLoader.add_custom_document()` omitted `content_without_metadata`, so any know-how added through the API crashed `configure()` with `KeyError` | — |
+| 2026-12-07 | 3a | Loop guards (`loop_guard`, `max_output_tokens`), rejected-reply records and capped-call counts in `sable_eval`; documented upstream's dead parse-error stop | pending real-model run |
+| 2026-12-07 | — | First real-model comparison, Inkling 2 Mini: skills 20/20, legacy 16/20 (retriever on); runaway generation caused 3 of 4 failures | `docs/sable/evals/2026-12-06-inkling-2-mini.md` |
 | 2026-12-06 | — | `chat_compat` option for strict chat servers (observations as user messages, client-side stops), after the first local smoke test failed on protocol issues; see `docs/sable/evals/2026-12-06-inkling-2-mini-smoke.md` | smoke: 0/2, protocol |
 | 2026-12-06 | 1 | First real-model run, Inkling 2 Mini (llama-server, low reasoning effort, `--chat-compat`, retriever on), 9-task core subset; see `docs/sable/evals/2026-12-06-inkling-2-mini.md` | skills-inproc 9/9; legacy 8/9 (t11 timeout, runaway generation); skills-kernel 3/3; all 20 tasks: skills 20/20, legacy 16/20 (3 of 4 failures from runaway generation) |
 | 2026-12-06 | 2 | Kernel executor (`executor="kernel"`): per-agent kernel, interrupt/restart timeouts, credential scrubbing, tools and skills bridged into the kernel; oracle eval passes under it | task success pending real-model run |

@@ -42,6 +42,7 @@ class Meter(BaseCallbackHandler):
         self.output_tokens = 0
         self.input_chars = 0
         self.peak_input_chars = 0
+        self.capped_calls = 0
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
         self.calls += 1
@@ -54,6 +55,10 @@ class Meter(BaseCallbackHandler):
     def on_llm_end(self, response, **kwargs):
         for gens in response.generations:
             for g in gens:
+                info = getattr(g, "generation_info", None) or {}
+                meta = getattr(getattr(g, "message", None), "response_metadata", None) or {}
+                if (info.get("finish_reason") or meta.get("finish_reason")) == "length":
+                    self.capped_calls += 1
                 usage = getattr(getattr(g, "message", None), "usage_metadata", None) or {}
                 self.input_tokens += usage.get("input_tokens", 0) or 0
                 self.output_tokens += usage.get("output_tokens", 0) or 0
@@ -162,6 +167,11 @@ def main(argv=None):
         passed, detail = check(answer, workdir)
         result.update(passed=bool(passed), detail=detail)
         result.update(_turn_stats(_agent_messages(agent)))
+        rejected = list(getattr(agent, "rejected_replies", []) or [])
+        result["rejected_replies"] = len(rejected)
+        result["rejected_samples"] = [
+            {k: (v[:200] if isinstance(v, str) else v) for k, v in r.items()} for r in rejected[:3]
+        ]
     except BudgetExceeded as e:
         result["error"] = f"budget: {e}"
     except Exception as e:  # noqa: BLE001 - every failure is a result
@@ -177,6 +187,7 @@ def main(argv=None):
         output_tokens=meter.output_tokens,
         input_chars=meter.input_chars,
         peak_input_chars=meter.peak_input_chars,
+        capped_calls=meter.capped_calls,
         seconds=round(time.time() - t0, 2),
     )
     try:

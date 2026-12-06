@@ -24,7 +24,7 @@ def _tasks(args):
 
     return _load(getattr(args, "tasks_module", None) or "sable_eval.tasks:TASKS")
 
-METRICS = ["llm_calls", "input_tokens", "output_tokens", "peak_input_chars", "execute_turns", "malformed_turns", "seconds"]
+METRICS = ["llm_calls", "input_tokens", "output_tokens", "peak_input_chars", "execute_turns", "malformed_turns", "rejected_replies", "capped_calls", "seconds"]
 
 
 def _select(args):
@@ -91,6 +91,8 @@ def cmd_run(args):
         "agent_kwargs": {**({"tool_selection": args.tool_selection} if args.tool_selection else {}),
                          **({"executor": args.executor} if args.executor else {}),
                          **({"chat_compat": True} if args.chat_compat else {}),
+                         **({"loop_guard": True} if args.loop_guard else {}),
+                         **({"max_output_tokens": args.max_output_tokens} if args.max_output_tokens else {}),
                          **(json.loads(args.agent_kwargs) if args.agent_kwargs else {})},
         "llm": args.llm,
         "source": args.source or ("Custom" if args.base_url else None),
@@ -170,6 +172,8 @@ def main(argv=None):
     r.add_argument("--tool-selection", choices=["legacy", "skills"], help="A1 tool selection mode (default: agent default)")
     r.add_argument("--executor", choices=["inprocess", "kernel"], help="A1 code executor (default: agent default)")
     r.add_argument("--chat-compat", action="store_true", help="strict chat-API mode for llama-server and similar (observations as user messages, client-side stops)")
+    r.add_argument("--loop-guard", action="store_true", help="shorten and record replies without a valid tag; stop after consecutive ones")
+    r.add_argument("--max-output-tokens", type=int, help="per-call output cap (default: provider default, usually 8192)")
     r.add_argument("--no-tool-retriever", action="store_true", help="disable A1's LLM-based resource retrieval")
     r.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
     r.add_argument("--tasks", help="comma-separated task ids")

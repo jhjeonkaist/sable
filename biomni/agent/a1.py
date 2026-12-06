@@ -50,6 +50,14 @@ if os.path.exists(".env"):
 
 COMPAT_STOP_TAGS = ("</execute>", "</solution>")
 
+# Loop guards (sable Step 3a)
+CORRECTION_TEXT = (
+    "Each response must include thinking process followed by either <execute> or <solution> tag. "
+    "But there are no tags in the current response. Please follow the instruction, fix and regenerate the response again."
+)
+REJECTED_STUB = "[Previous reply discarded: it had no valid <execute> or <solution> tag.]"
+REJECTED_PREVIEW_CHARS = 300
+
 
 def compat_messages(messages: list) -> list:
     """Make a message list acceptable to strict chat servers.
@@ -107,6 +115,9 @@ class A1:
         executor=None,
         executor_options: dict | None = None,
         chat_compat: bool | None = None,
+        max_output_tokens: int | None = None,
+        loop_guard: bool | None = None,
+        max_consecutive_malformed: int | None = None,
     ):
         """Initialize the biomni agent.
 
@@ -132,6 +143,14 @@ class A1:
                 some vLLM chat templates). Sends observations as user messages, merges consecutive
                 same-role messages, and applies the </execute> / </solution> stops on the client, so a
                 reasoning model that mentions a tag while thinking is not cut off. Default False.
+            max_output_tokens: Per-call output cap. None keeps the provider default (8,192 for most
+                sources). With reasoning models the cap includes reasoning tokens.
+            loop_guard: Guard the loop against runaway and repeated malformed replies. A reply without
+                a valid <execute> or <solution> tag is kept in the history only as a short stub, recorded
+                in self.rejected_replies, and the run ends after max_consecutive_malformed such replies in
+                a row. Default False.
+            max_consecutive_malformed: Consecutive malformed replies that end the run when loop_guard
+                is on. Default 3.
 
         """
         # Use default_config values for unspecified parameters
@@ -299,6 +318,18 @@ class A1:
         if chat_compat is None:
             chat_compat = bool(getattr(default_config, "chat_compat", False))
         self.chat_compat = bool(chat_compat)
+
+        # Loop guards (sable Step 3a)
+        if max_output_tokens is None:
+            max_output_tokens = getattr(default_config, "max_output_tokens", None)
+        self.max_output_tokens = int(max_output_tokens) if max_output_tokens else None
+        if loop_guard is None:
+            loop_guard = bool(getattr(default_config, "loop_guard", False))
+        self.loop_guard = bool(loop_guard)
+        if max_consecutive_malformed is None:
+            max_consecutive_malformed = getattr(default_config, "max_consecutive_malformed", 3) or 3
+        self.max_consecutive_malformed = max(1, int(max_consecutive_malformed))
+        self.rejected_replies: list[dict] = []
 
         self.configure()
 
@@ -1484,9 +1515,8 @@ Each library is listed with its description to help you understand its functiona
 
             messages = [SystemMessage(content=system_prompt)] + state["messages"]
             if getattr(self, "chat_compat", False):
-                response = self._llm_without_stop().invoke(compat_messages(messages))
-            else:
-                response = self.llm.invoke(messages)
+                messages = compat_messages(messages)
+            response = self._llm_for_call().invoke(messages)
 
             # Normalize Responses API content blocks (list of dicts) into a plain string
             content = response.content
@@ -1543,6 +1573,8 @@ Each library is listed with its description to help you understand its functiona
                 state["next_step"] = "execute"
             elif think_match:
                 state["next_step"] = "generate"
+            elif getattr(self, "loop_guard", False):
+                self._handle_malformed_reply(state, msg, response)
             else:
                 print("parsing error...")
 
@@ -1878,6 +1910,7 @@ Each library is listed with its description to help you understand its functiona
             selected_resources_names = self._prepare_resources_for_retrieval(prompt)
             self.update_system_prompt_with_selected_resources(selected_resources_names)
 
+        self.rejected_replies = []
         inputs = {"messages": [HumanMessage(content=prompt)], "next_step": None}
         config = {"recursion_limit": 500, "configurable": {"thread_id": 42}}
         self.log = []
@@ -1915,6 +1948,7 @@ Each library is listed with its description to help you understand its functiona
             selected_resources_names = self._prepare_resources_for_retrieval(prompt)
             self.update_system_prompt_with_selected_resources(selected_resources_names)
 
+        self.rejected_replies = []
         inputs = {"messages": [HumanMessage(content=prompt)], "next_step": None}
         config = {"recursion_limit": 500, "configurable": {"thread_id": 42}}
         self.log = []
@@ -2113,6 +2147,73 @@ Each library is listed with its description to help you understand its functiona
             except Exception:
                 return llm
         return llm
+
+    def _llm_for_call(self):
+        """The model used for one agent turn: self.llm, adjusted for chat_compat and max_output_tokens."""
+        llm = self.llm
+        update = {}
+        if getattr(self, "chat_compat", False) and getattr(llm, "stop", None):
+            update["stop"] = None
+        cap = getattr(self, "max_output_tokens", None)
+        if cap and hasattr(llm, "max_tokens"):
+            update["max_tokens"] = cap
+        if not update:
+            return llm
+        try:
+            return llm.model_copy(update=update)
+        except Exception:
+            return llm
+
+    # ---- loop guards (sable Step 3a) ------------------------------------------------
+
+    def _handle_malformed_reply(self, state, msg: str, response) -> None:
+        """Replace a tag-less reply with a short stub, record it, and correct or stop.
+
+        Upstream keeps the whole rejected reply in the history. When a reply ran away to the
+        output cap, that text is what the next call reads, and the next call tends to run away
+        too. Upstream's own stop after two parse errors never fires (it counts the correction
+        in assistant messages, but the correction is a user message), so a run can spend its
+        whole budget on corrections. This counts consecutive malformed replies instead.
+        """
+        meta = getattr(response, "response_metadata", None) or {}
+        usage = getattr(response, "usage_metadata", None) or {}
+        record = {
+            "chars": len(msg),
+            "preview": msg[:REJECTED_PREVIEW_CHARS],
+            "finish_reason": meta.get("finish_reason") or meta.get("stop_reason"),
+            "output_tokens": usage.get("output_tokens"),
+            "reasoning_tokens": (usage.get("output_token_details") or {}).get("reasoning"),
+        }
+        self.rejected_replies.append(record)
+        print(
+            f"Rejected reply without a valid tag: {record['chars']} chars, "
+            f"finish_reason={record['finish_reason']}, output_tokens={record['output_tokens']}"
+        )
+
+        preview = msg.strip()[:REJECTED_PREVIEW_CHARS]
+        stub = REJECTED_STUB + (f" It began:\n{preview}" if preview else " It was empty.")
+        state["messages"][-1] = AIMessage(content=stub)
+
+        streak = 1
+        msgs = state["messages"]
+        i = len(msgs) - 2
+        while i >= 1 and isinstance(msgs[i], HumanMessage) and str(msgs[i].content).startswith(CORRECTION_TEXT[:40]) \
+                and isinstance(msgs[i - 1], AIMessage) and str(msgs[i - 1].content).startswith(REJECTED_STUB):
+            streak += 1
+            i -= 2
+
+        if streak >= self.max_consecutive_malformed:
+            print(f"Stopping after {streak} consecutive replies without a valid tag")
+            state["messages"].append(
+                AIMessage(
+                    content=f"Execution terminated after {streak} consecutive replies without a valid "
+                    "<execute> or <solution> tag."
+                )
+            )
+            state["next_step"] = "end"
+        else:
+            state["messages"].append(HumanMessage(content=CORRECTION_TEXT))
+            state["next_step"] = "generate"
 
     # ---- executor (sable Step 2) ------------------------------------------------------
 

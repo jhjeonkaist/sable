@@ -33,6 +33,9 @@ Useful options:
 | `--agent-kwargs '{"timeout_seconds": 300}'` | Extra constructor arguments |
 | `--tool-selection skills` | Run A1 in skills mode (Step 1); same as `--agent-kwargs '{"tool_selection": "skills"}'` |
 | `--executor kernel` | Run code in an isolated kernel (Step 2) |
+| `--chat-compat` | Strict chat servers (llama.cpp `llama-server`): observations as user messages, client-side stops |
+| `--loop-guard` | Step 3a loop guards: shorten and record tag-less replies, stop after consecutive ones |
+| `--max-output-tokens N` | Per-call output cap (provider default is usually 8,192) |
 | `--no-tool-retriever` | Turn off A1's LLM-based resource retrieval. Match what you run in production. |
 | `--category sql,tool` / `--tasks t04_sql_count,...` | Run a subset |
 | `--max-llm-calls 40` | Per-task call budget; a task that exceeds it fails with `error: budget` |
@@ -40,7 +43,7 @@ Useful options:
 | `--jobs 4` | Tasks in parallel (each in its own process) |
 | `--workdir DIR` | Keep per-task working directories and logs (`DIR/<task>.log`) |
 
-Per-task results record: pass/fail and why, the answer, LLM calls, input/output tokens (when the provider reports usage), peak prompt size in characters, execute turns, malformed turns (responses A1 had to send back for missing tags), and wall time.
+Per-task results record: pass/fail and why, the answer, LLM calls, input/output tokens (when the provider reports usage), peak prompt size in characters, execute turns, malformed turns (responses A1 had to send back for missing tags), rejected replies with samples (with `--loop-guard`), calls that hit the output cap, and wall time.
 
 ## Compare
 

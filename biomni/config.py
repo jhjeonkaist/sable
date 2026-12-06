@@ -50,6 +50,13 @@ class BiomniConfig:
     # send observations as user messages, merge consecutive same-role messages, and
     # apply the </execute> / </solution> stops on the client instead of the server.
     chat_compat: bool = False
+    # Loop guards (sable Step 3a). max_output_tokens overrides the per-call output cap
+    # (None keeps the provider default, 8,192 for most sources). loop_guard shortens
+    # rejected replies in the history, records them, and ends the run after
+    # max_consecutive_malformed consecutive replies without a valid tag.
+    max_output_tokens: int | None = None
+    loop_guard: bool = False
+    max_consecutive_malformed: int = 3
 
     # Data licensing settings
     commercial_mode: bool = False  # If True, excludes non-commercial datasets
@@ -80,6 +87,12 @@ class BiomniConfig:
             self.tool_selection = os.getenv("BIOMNI_TOOL_SELECTION").strip().lower()
         if os.getenv("BIOMNI_CHAT_COMPAT"):
             self.chat_compat = os.getenv("BIOMNI_CHAT_COMPAT").strip().lower() in ("1", "true", "yes", "on")
+        if os.getenv("BIOMNI_MAX_OUTPUT_TOKENS"):
+            self.max_output_tokens = int(os.getenv("BIOMNI_MAX_OUTPUT_TOKENS"))
+        if os.getenv("BIOMNI_LOOP_GUARD"):
+            self.loop_guard = os.getenv("BIOMNI_LOOP_GUARD").strip().lower() in ("1", "true", "yes", "on")
+        if os.getenv("BIOMNI_MAX_CONSECUTIVE_MALFORMED"):
+            self.max_consecutive_malformed = int(os.getenv("BIOMNI_MAX_CONSECUTIVE_MALFORMED"))
         if os.getenv("BIOMNI_EXECUTOR"):
             self.executor = os.getenv("BIOMNI_EXECUTOR").strip().lower()
         if os.getenv("BIOMNI_SKILLS_DIRS"):
