@@ -1,0 +1,190 @@
+"""sable_eval command line.
+
+    python -m sable_eval list
+    python -m sable_eval run --llm MODEL --base-url URL --api-key-env VAR --out results/run.json
+    python -m sable_eval compare results/a.json results/b.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+
+
+def _tasks(args):
+    from sable_eval.worker import _load
+
+    return _load(getattr(args, "tasks_module", None) or "sable_eval.tasks:TASKS")
+
+METRICS = ["llm_calls", "input_tokens", "output_tokens", "peak_input_chars", "execute_turns", "malformed_turns", "seconds"]
+
+
+def _select(args):
+    tasks = _tasks(args)
+    if args.tasks:
+        wanted = set(args.tasks.split(","))
+        tasks = [t for t in tasks if t.id in wanted]
+    if args.category:
+        cats = set(args.category.split(","))
+        tasks = [t for t in tasks if t.category in cats]
+    return tasks
+
+
+def _run_one(task, cfg_path, tmp, timeout):
+    out = Path(tmp) / f"{task.id}.json"
+    log = Path(tmp) / f"{task.id}.log"
+    cmd = [sys.executable, "-m", "sable_eval.worker", "--task", task.id, "--config", str(cfg_path), "--out", str(out)]
+    t0 = time.time()
+    try:
+        with open(log, "w") as lf:
+            subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return {"task": task.id, "category": task.category, "passed": False, "error": f"timeout after {timeout}s",
+                "seconds": round(time.time() - t0, 2), "log": str(log)}
+    if not out.exists():
+        tail = log.read_text()[-2000:] if log.exists() else ""
+        return {"task": task.id, "category": task.category, "passed": False, "error": "worker crashed",
+                "log_tail": tail, "log": str(log)}
+    res = json.loads(out.read_text())
+    res["log"] = str(log)
+    return res
+
+
+def summarize(results: list[dict]) -> dict:
+    by_cat = defaultdict(list)
+    for r in results:
+        by_cat[r["category"]].append(r)
+    def agg(rs):
+        d = {"n": len(rs), "passed": sum(r["passed"] for r in rs)}
+        d["pass_rate"] = round(d["passed"] / d["n"], 3) if rs else 0.0
+        for m in METRICS:
+            vals = [r.get(m) for r in rs if isinstance(r.get(m), (int, float))]
+            d[f"mean_{m}"] = round(sum(vals) / len(vals), 2) if vals else None
+        return d
+    return {"overall": agg(results), "by_category": {c: agg(rs) for c, rs in sorted(by_cat.items())}}
+
+
+def cmd_list(args):
+    for t in _tasks(args):
+        extra = []
+        if t.tools:
+            extra.append("tools=" + ",".join(t.tools))
+        if t.know_how:
+            extra.append("know_how")
+        print(f"{t.id:22} {t.category:10} {' '.join(extra)}")
+
+
+def cmd_run(args):
+    tasks = _select(args)
+    if not tasks:
+        sys.exit("no tasks selected")
+    cfg = {
+        "agent": args.agent,
+        "agent_kwargs": json.loads(args.agent_kwargs) if args.agent_kwargs else {},
+        "llm": args.llm,
+        "source": args.source or ("Custom" if args.base_url else None),
+        "base_url": args.base_url,
+        "api_key_env": args.api_key_env,
+        "use_tool_retriever": not args.no_tool_retriever,
+        "max_llm_calls": args.max_llm_calls,
+        "tasks_module": args.tasks_module,
+    }
+    tmp = Path(args.workdir or tempfile.mkdtemp(prefix="sable_eval_"))
+    tmp.mkdir(parents=True, exist_ok=True)
+    cfg["workdir_root"] = str(tmp / "work")
+    cfg_path = tmp / "config.json"
+    cfg_path.write_text(json.dumps(cfg, indent=2))
+
+    results = []
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futs = {pool.submit(_run_one, t, cfg_path, tmp, args.timeout): t for t in tasks}
+        for f in futs:
+            r = f.result()
+            results.append(r)
+            mark = "PASS" if r["passed"] else "FAIL"
+            why = r.get("error") or ("" if r["passed"] else r.get("detail", ""))
+            print(f"{mark} {r['task']:22} calls={r.get('llm_calls', '-')!s:>3} t={r.get('seconds', '-')}s {why}", flush=True)
+
+    results.sort(key=lambda r: r["task"])
+    report = {
+        "meta": {**{k: v for k, v in cfg.items() if k != "workdir_root"}, "tasks": [t.id for t in tasks],
+                 "started": time.strftime("%Y-%m-%d %H:%M:%S"), "label": args.label},
+        "summary": summarize(results),
+        "results": results,
+    }
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(report, indent=2, default=str))
+    s = report["summary"]["overall"]
+    print(f"\n{s['passed']}/{s['n']} passed ({s['pass_rate']:.0%}). Report: {args.out}")
+
+
+def cmd_compare(args):
+    a, b = (json.loads(Path(p).read_text()) for p in (args.a, args.b))
+    la, lb = a["meta"].get("label") or Path(args.a).stem, b["meta"].get("label") or Path(args.b).stem
+    print(f"{'':16}{la:>18}{lb:>18}")
+    rows = [("overall", a["summary"]["overall"], b["summary"]["overall"])]
+    cats = sorted(set(a["summary"]["by_category"]) | set(b["summary"]["by_category"]))
+    rows += [(c, a["summary"]["by_category"].get(c, {}), b["summary"]["by_category"].get(c, {})) for c in cats]
+    for name, sa, sb in rows:
+        print(f"{name:16}{str(sa.get('passed'))+'/'+str(sa.get('n')):>18}{str(sb.get('passed'))+'/'+str(sb.get('n')):>18}")
+    print()
+    for m in METRICS:
+        k = f"mean_{m}"
+        print(f"{k:24}{str(a['summary']['overall'].get(k)):>10}{str(b['summary']['overall'].get(k)):>18}")
+    ra = {r["task"]: r for r in a["results"]}
+    rb = {r["task"]: r for r in b["results"]}
+    changed = [t for t in sorted(set(ra) & set(rb)) if ra[t]["passed"] != rb[t]["passed"]]
+    if changed:
+        print("\nchanged:")
+        for t in changed:
+            print(f"  {t:22} {'PASS' if ra[t]['passed'] else 'FAIL'} -> {'PASS' if rb[t]['passed'] else 'FAIL'}")
+    if args.fail_on_regression and any(ra[t]["passed"] and not rb[t]["passed"] for t in changed):
+        sys.exit(1)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m sable_eval")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    ls = sub.add_parser("list")
+    ls.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
+    ls.set_defaults(fn=cmd_list)
+
+    r = sub.add_parser("run")
+    r.add_argument("--agent", default="biomni.agent:A1", help="module:Class or module:factory (e.g. mypkg.agent:MyAgent)")
+    r.add_argument("--agent-kwargs", help="extra constructor kwargs as JSON")
+    r.add_argument("--llm", help="model name")
+    r.add_argument("--base-url", help="OpenAI-compatible endpoint, e.g. http://localhost:8000/v1")
+    r.add_argument("--api-key-env", help="name of the environment variable that holds the API key")
+    r.add_argument("--source", help="Biomni source (Custom, OpenAI, Anthropic, ...); Custom if --base-url is given")
+    r.add_argument("--no-tool-retriever", action="store_true", help="disable A1's LLM-based resource retrieval")
+    r.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
+    r.add_argument("--tasks", help="comma-separated task ids")
+    r.add_argument("--category", help="comma-separated categories")
+    r.add_argument("--timeout", type=int, default=900, help="seconds per task")
+    r.add_argument("--max-llm-calls", type=int, default=40, help="per-task LLM call budget (0 = unlimited)")
+    r.add_argument("--jobs", type=int, default=1)
+    r.add_argument("--workdir", help="where to keep per-task work dirs and logs")
+    r.add_argument("--label", help="short name for this run in compare output")
+    r.add_argument("--out", required=True)
+    r.set_defaults(fn=cmd_run)
+
+    c = sub.add_parser("compare")
+    c.add_argument("a")
+    c.add_argument("b")
+    c.add_argument("--fail-on-regression", action="store_true")
+    c.set_defaults(fn=cmd_compare)
+
+    args = ap.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

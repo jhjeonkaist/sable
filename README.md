@@ -20,7 +20,7 @@ New behaviour is always opt-in through constructor flags until it has been measu
 
 The work happens in steps, each with its own commits and acceptance checks. See [docs/sable/MIGRATION.md](docs/sable/MIGRATION.md).
 
-- [ ] Step 0: baseline evaluation harness
+- [x] Step 0: baseline evaluation harness ([sable_eval](sable_eval/README.md)); baseline run pending
 - [ ] Step 1: skills and progressive disclosure
 - [ ] Step 2: executor isolation
 - [ ] Step 3: loop modernization (tool-calling mode, compaction, sub-agents)

@@ -53,6 +53,7 @@ Every step must keep these, so downstream subclasses keep working unchanged:
 Each step lands as its own small series of commits. A step is done when its acceptance checks pass and the baseline eval shows no regression.
 
 ### Step 0: baseline evaluation harness
+Status: harness done (see `sable_eval/README.md`); baseline numbers need a run against a real model.
 - `sable_eval/`: a small task set (about 20–30 tasks) that runs offline, with deterministic checks: tool choice, code that must run, answers with known values. No data lake download required.
 - One runner for any OpenAI-compatible endpoint (`base_url`, `api_key`, `llm`), so the same tasks run against open-weight models (GLM, Kimi, Qwen, …) served by vLLM, llama.cpp or a gateway.
 - Records per task: success, turns, tokens, wall time, malformed-turn count.
@@ -94,3 +95,5 @@ Each step lands as its own small series of commits. A step is done when its acce
 | Date | Step | Change | Eval |
 |---|---|---|---|
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |
+| 2026-12-06 | — | Fixed upstream bug: `KnowHowLoader.add_custom_document()` omitted `content_without_metadata`, so any know-how added through the API crashed `configure()` with `KeyError` | — |
+| 2026-12-06 | 0 | Built `sable_eval`: 20 offline tasks, per-task subprocess runner, compare report, oracle test proving every task solvable | baseline pending a real model run |
