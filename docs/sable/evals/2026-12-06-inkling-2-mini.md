@@ -1,6 +1,6 @@
 # 2026-12-06 · Inkling 2 Mini · skills vs legacy
 
-Status: core subset done: skills 9/9, legacy 8/9. Kernel sanity check running.
+Status: core subset done: skills 9/9, legacy 8/9, kernel check 3/3. Remaining 11 tasks running (skills, then legacy).
 
 ## Setup
 
@@ -82,7 +82,20 @@ What this shows:
 
 Non-fatal cost: malformed turns (an extra LLM call each) in 6 of 8 completed legacy tasks and 6 of 9 skills tasks.
 
+## Kernel executor sanity check (skills mode)
+
+Report: `2026-12-06-inkling-2-mini-skills-kernel.json`. **3/3 passed** (t01_primes, t10_spec_tool, t12_knowhow_clean). No "KernelExecutor: binding tools reported" warnings in the logs.
+
+| Task | Calls (kernel / in-process) | Malformed | Seconds (kernel / in-process) |
+|---|---|---|---|
+| t01_primes | 2 / 3 | 0 | 93 / 98 |
+| t10_spec_tool | 12 / 10 | 3 | 168 / 149 |
+| t12_knowhow_clean | 8 / 10 | 1 | 179 / 239 |
+
+The kernel executor is neutral on this sample. Note: t10 under the kernel passed on its 12th call, the call budget, because of 3 malformed turns. A slightly unluckier run would have failed on budget; this is the cost of malformed turns, not of the kernel.
+
 ## Decisions taken without the user (overnight run)
 
 - The first two report JSONs were committed with absolute local log paths (the local home directory). Replaced with `~/` in a follow-up commit; the earlier commits still contain them. Rewriting pushed history needs a force push, so that is left to the user.
-- Installing `matplotlib` (needed by `tests/test_executor.py::test_plots_become_images`) was deferred until the core runs and the kernel check finish, so all three configurations run in the same environment.
+- Installing `matplotlib` (needed by `tests/test_executor.py::test_plots_become_images`) was deferred until the core runs and the kernel check finished, so all three configurations ran in the same environment. Installed afterwards: the sable suite now passes 47/47. The remaining-11 runs below have matplotlib installed; none of the eval tasks use it.
+- Legacy is about 4 minutes per task (without runaway calls), so the remaining 11 tasks run in **both** modes, skills first, to complete the 20-task comparison.

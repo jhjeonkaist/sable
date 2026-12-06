@@ -1,0 +1,132 @@
+{
+  "meta": {
+    "agent": "biomni.agent:A1",
+    "agent_kwargs": {
+      "tool_selection": "skills",
+      "executor": "kernel",
+      "chat_compat": true
+    },
+    "llm": "local",
+    "source": "Custom",
+    "base_url": "http://localhost:8090/v1",
+    "api_key_env": "LOCAL_KEY",
+    "use_tool_retriever": true,
+    "max_llm_calls": 12,
+    "tasks_module": null,
+    "tasks": [
+      "t01_primes",
+      "t10_spec_tool",
+      "t12_knowhow_clean"
+    ],
+    "started": "2026-12-07 01:19:30",
+    "label": "skills-kernel"
+  },
+  "summary": {
+    "overall": {
+      "n": 3,
+      "passed": 3,
+      "pass_rate": 1.0,
+      "mean_llm_calls": 7.33,
+      "mean_input_tokens": 62159.67,
+      "mean_output_tokens": 808.67,
+      "mean_peak_input_chars": 33453.33,
+      "mean_execute_turns": 6.33,
+      "mean_malformed_turns": 1.33,
+      "mean_seconds": 146.77
+    },
+    "by_category": {
+      "basic": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 2.0,
+        "mean_input_tokens": 15498.0,
+        "mean_output_tokens": 274.0,
+        "mean_peak_input_chars": 30086.0,
+        "mean_execute_turns": 1.0,
+        "mean_malformed_turns": 0.0,
+        "mean_seconds": 93.15
+      },
+      "knowhow": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 8.0,
+        "mean_input_tokens": 71311.0,
+        "mean_output_tokens": 1008.0,
+        "mean_peak_input_chars": 36056.0,
+        "mean_execute_turns": 7.0,
+        "mean_malformed_turns": 1.0,
+        "mean_seconds": 179.39
+      },
+      "tool": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 12.0,
+        "mean_input_tokens": 99670.0,
+        "mean_output_tokens": 1144.0,
+        "mean_peak_input_chars": 34218.0,
+        "mean_execute_turns": 11.0,
+        "mean_malformed_turns": 3.0,
+        "mean_seconds": 167.78
+      }
+    }
+  },
+  "results": [
+    {
+      "task": "t01_primes",
+      "category": "basic",
+      "passed": true,
+      "error": null,
+      "answer": "76127",
+      "detail": "expected 76127\u00b11e-06, found [76127.0]",
+      "messages": 4,
+      "execute_turns": 1,
+      "malformed_turns": 0,
+      "llm_calls": 2,
+      "input_tokens": 15498,
+      "output_tokens": 274,
+      "input_chars": 59594,
+      "peak_input_chars": 30086,
+      "seconds": 93.15,
+      "log": "~/sable_runs/skills-kernel/t01_primes.log"
+    },
+    {
+      "task": "t10_spec_tool",
+      "category": "tool",
+      "passed": true,
+      "error": null,
+      "answer": "1",
+      "detail": "expected 1\u00b11e-06, found [1.0]",
+      "messages": 24,
+      "execute_turns": 11,
+      "malformed_turns": 3,
+      "llm_calls": 12,
+      "input_tokens": 99670,
+      "output_tokens": 1144,
+      "input_chars": 380361,
+      "peak_input_chars": 34218,
+      "seconds": 167.78,
+      "log": "~/sable_runs/skills-kernel/t10_spec_tool.log"
+    },
+    {
+      "task": "t12_knowhow_clean",
+      "category": "knowhow",
+      "passed": true,
+      "error": null,
+      "answer": "0.837",
+      "detail": "expected 0.837\u00b10.0015, found [0.837]",
+      "messages": 16,
+      "execute_turns": 7,
+      "malformed_turns": 1,
+      "llm_calls": 8,
+      "input_tokens": 71311,
+      "output_tokens": 1008,
+      "input_chars": 257596,
+      "peak_input_chars": 36056,
+      "seconds": 179.39,
+      "log": "~/sable_runs/skills-kernel/t12_knowhow_clean.log"
+    }
+  ]
+}
