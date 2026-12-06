@@ -23,6 +23,20 @@ Line numbers refer to upstream `snap-stanford/Biomni@7748868`.
 - `run_with_timeout()` (utils.py:183) runs that in a thread. A thread can't be killed cleanly, so a runaway cell can keep running after the timeout, and any code has the full permissions, memory and environment variables (API keys included) of the agent process.
 - R and Bash run as subprocesses, without isolation.
 
+## 1a. Prior art (checked 2026-12-06)
+
+Before building, we looked for forks or derivatives that had already modernized the harness. None of them changes all three areas, but two are useful references.
+
+- **Kaimen-Inc/Biomni-AD** (Apache-2.0, v1.0.0, 181 commits ahead of upstream as of 2026-12-02). A production-hardened fork for multi-user deployment. It **keeps** the A1 loop (XML `generate`/`execute` graph), LLM-based tool retrieval and in-process `exec()`; its own architecture document says the REPL is not a sandbox. What it adds, and what sable should borrow:
+  - per-session REPL namespace and stdout routing, so concurrent users don't see each other's state or output (`biomni/tool/support_tools.py`);
+  - scrubbing credential-shaped environment variables for the duration of each `exec()` (`biomni/credentials.py`);
+  - a role-based LLM router with transient failover (`biomni/llm_router.py`), prompt caching, run registry and observability.
+  These are operational fixes, not harness changes, so they slot into Step 2 (as the minimum bar for `InProcessExecutor`) and Step 4.
+- **MCBRLab/BioCortex** (Apache-2.0, early stage). A separate agent that reuses Biomni tools through a bridge, with a planner/executor/critic pipeline and vector + knowledge-graph tool retrieval. Worth reading for Step 1 alternatives; too early to build on.
+- Most other activity runs the other way: Biomni packaged *as a skill* for general-purpose harnesses, rather than Biomni's own harness being updated.
+
+Of the 752 upstream forks, the rest that we sampled are unmodified or near-unmodified copies.
+
 ## 2. Invariants
 
 Every step must keep these, so downstream subclasses keep working unchanged:
