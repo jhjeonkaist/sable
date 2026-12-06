@@ -1,6 +1,6 @@
 # 2026-12-06 · Inkling 2 Mini · skills vs legacy
 
-Status: core subset done: skills 9/9, legacy 8/9, kernel check 3/3. Remaining 11 tasks running (skills, then legacy).
+Status: core subset done: skills 9/9, legacy 8/9, kernel check 3/3. Skills on all 20 tasks: 20/20. Legacy on the remaining 11 running.
 
 ## Setup
 
@@ -93,6 +93,24 @@ Report: `2026-12-06-inkling-2-mini-skills-kernel.json`. **3/3 passed** (t01_prim
 | t12_knowhow_clean | 8 / 10 | 1 | 179 / 239 |
 
 The kernel executor is neutral on this sample. Note: t10 under the kernel passed on its 12th call, the call budget, because of 3 malformed turns. A slightly unluckier run would have failed on budget; this is the cost of malformed turns, not of the kernel.
+
+## Remaining 11 tasks, skills mode (completes all 20)
+
+Report: `2026-12-06-inkling-2-mini-skills-rest.json`. **11/11 passed**, so skills mode passes **20/20** on this model. Mean 134 s, 5.3 LLM calls, 0.4 malformed turns per task. These tasks are simpler (basic CSV/SQL, robustness) and needed no skills; malformed turns were rarer (4 in 11 tasks).
+
+| Task | Category | Calls | Malformed | Seconds |
+|---|---|---|---|---|
+| t02_csv_mean | basic | 3 | 1 | 108 |
+| t03_csv_groupby | basic | 3 | 0 | 103 |
+| t05_sql_sequence | sql | 4 | 0 | 113 |
+| t07_maint_diff | sql | 5 | 0 | 160 |
+| t08_outlier | sql | 5 | 0 | 134 |
+| t09_operator_fails | sql | 7 | 1 | 141 |
+| t14_report_file | multistep | 6 | 0 | 139 |
+| t16_mad | multistep | 6 | 1 | 137 |
+| t18_missing_metric | robust | 7 | 0 | 173 |
+| t19_most_missing | robust | 3 | 0 | 94 |
+| t20_duration | robust | 9 | 1 | 172 |
 
 ## Decisions taken without the user (overnight run)
 
