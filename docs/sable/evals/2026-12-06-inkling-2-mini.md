@@ -174,6 +174,7 @@ Skills mode answered t18 correctly ("no `ph` measurements exist … only od600, 
 
 - The first two report JSONs were committed with absolute local log paths (the local home directory). Replaced with `~/` in a follow-up commit; the earlier commits still contain them. Rewriting pushed history needs a force push, so that is left to the user.
 - Installing `matplotlib` (needed by `tests/test_executor.py::test_plots_become_images`) was deferred until the core runs and the kernel check finished, so all three configurations ran in the same environment. Installed afterwards: the sable suite now passes 47/47. The remaining-11 runs below have matplotlib installed; none of the eval tasks use it.
+- The test server was stopped after the last run (it holds about 17 GB). To restart it: `llama-server -m <Inkling-2-Mini Q4_K gguf> --jinja -ngl 99 -c 65536 -np 1 --host 127.0.0.1 --port 8090 --reasoning-effort low`.
 - Legacy is about 4 minutes per task (without runaway calls), so the remaining 11 tasks run in **both** modes, skills first, to complete the 20-task comparison.
 
 ## Proposal: what Step 3 should do first
