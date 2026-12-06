@@ -92,13 +92,26 @@ In legacy mode with the retriever on, each query also costs one extra LLM call t
 Set `BIOMNI_TOOL_SELECTION=skills`, run your regression set, compare with your baseline. Know-how your subclass loads through `KnowHowLoader` and tools it registers with `add_tool` are converted automatically. A subclass that overrides `configure()` wholesale needs the skills branch copied in.
 
 ### Step 2: executor isolation
-- New `biomni/exec/`: an `Executor` interface with `run(code, lang) -> Result` and `reset()`.
-  - `InProcessExecutor`: today's behaviour, kept for compatibility.
-  - `KernelExecutor` (new default candidate): a separate Python kernel process via `jupyter_client`. State persists between cells as before, timeouts actually kill, and the kernel's environment can be stripped of secrets.
-  - `SandboxExecutor`: the same interface over a container or microVM runtime (Docker, gVisor, microsandbox, or an E2B-compatible server), selected by configuration.
-- New argument `executor=` on `A1`, default `"inprocess"` until Step 0 numbers say otherwise.
-- **Accept when:** the eval passes on `KernelExecutor`; a runaway loop is killed at the timeout; the kernel can't read the agent's API-key variables.
-- **Downstream:** tools that rely on objects injected into `_persistent_namespace` need to be importable inside the kernel; the skill lists how to check.
+Status: implemented, off by default (`executor="kernel"` or `BIOMNI_EXECUTOR=kernel`; `pip install -e ".[kernel]"`).
+
+**What changed**
+- `biomni/exec/`: an `Executor` interface (`run(code, lang, timeout) -> ExecResult`, `bind_functions`, `set_skills`, `reset`, `close`), `classify()` with A1's exact `#!R` / `#!BASH` / `#!CLI` marker rules, `InProcessExecutor` (the original behaviour as an object), and `KernelExecutor`.
+- `KernelExecutor` runs code in a separate IPython kernel owned by one agent:
+  - **Per-agent state.** Two agents in one server process never share variables or output (the problem Biomni-AD fixed with per-session namespaces is solved structurally).
+  - **Timeouts that stop the code.** The kernel is interrupted; variables survive. If the code ignores the interrupt, the kernel is restarted and the observation says the state was lost. The agent process never keeps a runaway thread.
+  - **Credentials hidden.** The kernel starts with environment variables whose names contain KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL, PRIVATE, COOKIE or AUTH removed (plus `DATABASE_URL`, `GOOGLE_APPLICATION_CREDENTIALS`, `AWS_SESSION_TOKEN`). Tools that need one get it through `executor_options={"env_passthrough": ["DB_*"]}`. Biomni's own LLM-backed database tools need the LLM key passed through this way.
+  - **R and bash** run as children of the kernel, so they get the same environment and working directory and die with an interrupt.
+  - **Custom tools** are bound by import when the function is importable, otherwise by sending its source; a tool that can be neither becomes a stub that explains why.
+  - **Skills** (Step 1) are sent as a JSON snapshot and served by `load_skill` inside the kernel.
+  - **Working directory** follows the agent process's `os.getcwd()` at each run unless `cwd` is fixed.
+  - **Plots** come back as images in `_execution_results`, as before.
+  - **Errors** come back with exception type and the last traceback frames, where the in-process path returned only the message. The value of a cell's last expression is shown, as in Jupyter.
+- `A1(executor=..., executor_options=...)`, `A1.close()`, `A1.reset_execution_state()`. With the default `"inprocess"`, A1's original execution code runs unchanged.
+
+**What it is not.** Process isolation, not a security sandbox: the kernel runs as the same OS user with the same filesystem and network. For untrusted code, run the agent, or a kernel launcher, inside a container or microVM (gVisor, microsandbox, an E2B-compatible server). A `SandboxExecutor` over such a runtime can implement the same interface later.
+
+**Downstream**
+Set `BIOMNI_EXECUTOR=kernel`. Then check each tool the subclass registers: does it read credentials from the environment (add a passthrough pattern), is it a module-level importable function (best), and does it rely on objects created in the agent process (those must be importable or re-created in the kernel, e.g. with `startup_code`). If the service runs many agents in one process, close each agent when its session ends (`agent.close()`), or kernels accumulate until process exit.
 
 ### Step 3: loop modernization
 - `action_protocol="xml" | "tools"`: keep the XML protocol and add a native tool-calling protocol (`execute_code`, `load_skill`, `finish`). Choose per model; the eval decides.
@@ -119,5 +132,6 @@ Set `BIOMNI_TOOL_SELECTION=skills`, run your regression set, compare with your b
 |---|---|---|---|
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |
 | 2026-12-06 | — | Fixed upstream bug: `KnowHowLoader.add_custom_document()` omitted `content_without_metadata`, so any know-how added through the API crashed `configure()` with `KeyError` | — |
+| 2026-12-06 | 2 | Kernel executor (`executor="kernel"`): per-agent kernel, interrupt/restart timeouts, credential scrubbing, tools and skills bridged into the kernel; oracle eval passes under it | task success pending real-model run |
 | 2026-12-06 | 1 | Skills mode (`tool_selection="skills"`): prompt 181,562 → 29,241 chars; retriever call removed | task success pending real-model run |
 | 2026-12-06 | 0 | Built `sable_eval`: 20 offline tasks, per-task subprocess runner, compare report, oracle test proving every task solvable | baseline pending a real model run |

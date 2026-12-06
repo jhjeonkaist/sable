@@ -160,3 +160,17 @@ def test_llm_call_budget_stops_runaway(tmp_path):
     report = _run_cli(tmp_path, script, "--max-llm-calls", "3")
     r = report["results"][0]
     assert not r["passed"] and r["error"].startswith("budget"), r
+
+
+def test_every_task_is_solvable_with_kernel_executor(tmp_path, db):
+    report = _run_cli(tmp_path, _oracle_script(db), "--executor", "kernel")
+    failed = {r["task"]: r.get("error") or r.get("detail") for r in report["results"] if not r["passed"]}
+    assert not failed, failed
+
+
+def test_kernel_executor_custom_tool(tmp_path, db):
+    script = {"t11_alias_tool": ["<execute>print(resolve_alias('K9'))</execute>",
+                                 f"<solution>{_value('t11_alias_tool', db)}</solution>"]}
+    report = _run_cli(tmp_path, script, "--executor", "kernel")
+    r = report["results"][0]
+    assert r["passed"], r

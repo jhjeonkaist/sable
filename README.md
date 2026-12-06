@@ -22,7 +22,7 @@ The work happens in steps, each with its own commits and acceptance checks. See 
 
 - [x] Step 0: baseline evaluation harness ([sable_eval](sable_eval/README.md)); baseline run pending
 - [x] Step 1: skills and progressive disclosure (`tool_selection="skills"`, off by default; prompt 84% smaller)
-- [ ] Step 2: executor isolation
+- [x] Step 2: executor isolation (`executor="kernel"`, off by default)
 - [ ] Step 3: loop modernization (tool-calling mode, compaction, sub-agents)
 - [ ] Step 4: trace export for self-improvement loops
 

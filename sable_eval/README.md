@@ -11,7 +11,7 @@ An offline evaluation harness for Biomni `A1` and anything that keeps its interf
 ## Install
 
 ```bash
-pip install -e . langgraph langchain-openai langchain-anthropic pandas tqdm pytest
+pip install -e ".[kernel]" langgraph langchain-openai langchain-anthropic pandas tqdm pytest
 ```
 
 The agent's REPL needs `pandas` (and `numpy`, which comes with it) to solve most tasks.
@@ -32,6 +32,7 @@ Useful options:
 | `--agent mypkg.agent:MyAgent` | Evaluate an `A1` subclass (or any factory with A1's constructor arguments) |
 | `--agent-kwargs '{"timeout_seconds": 300}'` | Extra constructor arguments |
 | `--tool-selection skills` | Run A1 in skills mode (Step 1); same as `--agent-kwargs '{"tool_selection": "skills"}'` |
+| `--executor kernel` | Run code in an isolated kernel (Step 2) |
 | `--no-tool-retriever` | Turn off A1's LLM-based resource retrieval. Match what you run in production. |
 | `--category sql,tool` / `--tasks t04_sql_count,...` | Run a subset |
 | `--max-llm-calls 40` | Per-task call budget; a task that exceeds it fails with `error: budget` |

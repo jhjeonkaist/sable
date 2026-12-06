@@ -179,6 +179,11 @@ def main(argv=None):
         peak_input_chars=meter.peak_input_chars,
         seconds=round(time.time() - t0, 2),
     )
+    try:
+        if "agent" in locals() and hasattr(agent, "close"):
+            agent.close()
+    except Exception:
+        pass
     Path(args.out).write_text(json.dumps(result, indent=2, default=str))
     return 0
 

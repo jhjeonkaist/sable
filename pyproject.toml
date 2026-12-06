@@ -21,6 +21,7 @@ Repository = "https://github.com/snap-stanford/biomni"
 
 [project.optional-dependencies]
 gradio = ["gradio>=5.0,<6.0"]
+kernel = ["jupyter_client>=8", "ipykernel>=6", "matplotlib-inline"]
 
 [tool.setuptools]
 include-package-data = true

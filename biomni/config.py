@@ -43,6 +43,9 @@ class BiomniConfig:
     tool_selection: str = "legacy"
     # Extra skill folders, separated by os.pathsep (each holds <skill>/SKILL.md).
     skills_dirs: str | None = None
+    # Where <execute> code runs: "inprocess" (original exec() in the agent process) or
+    # "kernel" (a separate IPython kernel per agent: real timeouts, scrubbed credentials).
+    executor: str = "inprocess"
 
     # Data licensing settings
     commercial_mode: bool = False  # If True, excludes non-commercial datasets
@@ -71,6 +74,8 @@ class BiomniConfig:
             self.use_tool_retriever = os.getenv("BIOMNI_USE_TOOL_RETRIEVER").lower() == "true"
         if os.getenv("BIOMNI_TOOL_SELECTION"):
             self.tool_selection = os.getenv("BIOMNI_TOOL_SELECTION").strip().lower()
+        if os.getenv("BIOMNI_EXECUTOR"):
+            self.executor = os.getenv("BIOMNI_EXECUTOR").strip().lower()
         if os.getenv("BIOMNI_SKILLS_DIRS"):
             self.skills_dirs = os.getenv("BIOMNI_SKILLS_DIRS")
         if os.getenv("BIOMNI_COMMERCIAL_MODE"):

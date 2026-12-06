@@ -32,6 +32,8 @@ For each step in order (1, 2, 3, 4), and only after the previous one is accepted
 
 - **Step 1 (skills).** Turn it on with the environment variable `BIOMNI_TOOL_SELECTION=skills`, so the subclass needs no code change for a first measurement. Then check: does the subclass override `configure()` itself (if so, port the skills branch from sable's `configure`), and does its system-prompt override still read well with the skill catalog appended? Domain know-how files and `add_tool` tools become skills automatically. Print `agent.skill_registry.catalog()` and save it in `PORTING_NOTES.md`, so a human can review the descriptions the model will use to choose skills; vague descriptions are the most common cause of skills mode doing worse.
 
+- **Step 2 (executor).** Turn it on with `BIOMNI_EXECUTOR=kernel` (and install the `kernel` extra). Before measuring, list in `PORTING_NOTES.md` every tool the subclass registers and, for each: where it gets credentials (environment variable names only, never values), whether it is a module-level importable function, and whether it depends on objects created in the agent process. Credentials a tool needs go into `executor_options={"env_passthrough": [...]}` as name patterns. If the service creates one agent per chat or session, make sure `agent.close()` runs when the session ends. Run the regression set twice: once normally, and once with concurrent sessions, checking that their outputs never mix.
+
 ## Rules
 
 - One step per change set. Never combine steps.

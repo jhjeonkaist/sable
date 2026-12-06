@@ -73,6 +73,8 @@ class A1:
         expected_data_lake_files: list | None = None,
         tool_selection: str | None = None,
         skills_dirs: list[str] | None = None,
+        executor=None,
+        executor_options: dict | None = None,
     ):
         """Initialize the biomni agent.
 
@@ -90,6 +92,10 @@ class A1:
                 descriptions and lets the agent load a skill with load_skill() while it works.
             skills_dirs: Extra folders of skills (<dir>/<skill>/SKILL.md) for skills mode. A skill on disk
                 replaces a generated skill of the same name.
+            executor: Where <execute> code runs. "inprocess" (default) keeps the original exec() in this
+                process. "kernel" runs it in a separate IPython kernel owned by this agent, with real
+                timeouts and credential-like environment variables removed. An Executor instance is used as is.
+            executor_options: Keyword arguments for the executor, e.g. {"env_passthrough": ["DB_*"]}.
 
         """
         # Use default_config values for unspecified parameters
@@ -244,6 +250,14 @@ class A1:
             skills_dirs = [d for d in default_config.skills_dirs.split(os.pathsep) if d]
         self.skills_dirs = list(skills_dirs or [])
         self.skill_registry = None
+
+        # Code execution backend (sable Step 2)
+        from biomni.exec import make_executor
+
+        if executor is None:
+            executor = getattr(default_config, "executor", "inprocess") or "inprocess"
+        self._executor = make_executor(executor, executor_options, timeout=self.timeout_seconds)
+        self.executor_kind = executor if isinstance(executor, str) else type(executor).__name__
 
         self.configure()
 
@@ -1522,8 +1536,11 @@ Each library is listed with its description to help you understand its functiona
                 # Set timeout duration (10 minutes = 600 seconds)
                 timeout = self.timeout_seconds
 
+                kernel_images = None
+                if getattr(self, "_executor", None) is not None:
+                    result, kernel_images = self._run_with_executor(code, timeout)
                 # Check if the code is R code
-                if (
+                elif (
                     code.strip().startswith("#!R")
                     or code.strip().startswith("# R code")
                     or code.strip().startswith("# R script")
@@ -1571,14 +1588,17 @@ Each library is listed with its description to help you understand its functiona
 
                 # Get any plots that were generated during this execution
                 execution_plots = []
-                try:
-                    from biomni.tool.support_tools import get_captured_plots
+                if kernel_images is not None:
+                    execution_plots = list(kernel_images)
+                else:
+                    try:
+                        from biomni.tool.support_tools import get_captured_plots
 
-                    current_plots = get_captured_plots()
-                    execution_plots = current_plots.copy()
-                except Exception as e:
-                    print(f"Warning: Could not capture plots from execution: {e}")
-                    execution_plots = []
+                        current_plots = get_captured_plots()
+                        execution_plots = current_plots.copy()
+                    except Exception as e:
+                        print(f"Warning: Could not capture plots from execution: {e}")
+                        execution_plots = []
 
                 # Store the execution result with metadata
                 execution_entry = {
@@ -2034,6 +2054,33 @@ Each library is listed with its description to help you understand its functiona
         if getattr(self, "tool_selection", "legacy") == "skills" and self.skill_registry is not None:
             custom_functions.update(self._skill_functions())
         inject_custom_functions_to_repl(custom_functions)
+
+    # ---- executor (sable Step 2) ------------------------------------------------------
+
+    def _run_with_executor(self, code: str, timeout) -> tuple[str, list]:
+        """Run an <execute> block on self._executor. Returns (output text, images)."""
+        from biomni.exec import classify
+
+        lang, payload = classify(code)
+        self._executor.bind_functions(dict(getattr(self, "_custom_functions", {}) or {}))
+        if getattr(self, "tool_selection", "legacy") == "skills":
+            self._executor.set_skills(self.skill_registry)
+        res = self._executor.run(payload, lang, timeout=timeout)
+        return res.output, res.images
+
+    def close(self) -> None:
+        """Release the execution backend (for executor="kernel", stops the kernel process)."""
+        if getattr(self, "_executor", None) is not None:
+            self._executor.close()
+
+    def reset_execution_state(self) -> None:
+        """Drop all variables defined by executed code."""
+        if getattr(self, "_executor", None) is not None:
+            self._executor.reset()
+        else:
+            from biomni.tool.support_tools import _persistent_namespace
+
+            _persistent_namespace.clear()
 
     # ---- skills mode (sable Step 1) -------------------------------------------------
 
