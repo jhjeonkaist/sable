@@ -58,14 +58,16 @@ Disk space may be limited. Install with `pip install --no-cache-dir ...` and don
 | 0 Eval harness | Done | `python -m sable_eval` |
 | 1 Skills, progressive disclosure | Done, default off. System prompt 181,562 → 29,241 chars. | `tool_selection="skills"` / `BIOMNI_TOOL_SELECTION=skills` |
 | 2 Executor isolation | Done, default off. Per-agent kernel, real timeouts, credential scrubbing. | `executor="kernel"` / `BIOMNI_EXECUTOR=kernel` |
-| 3 Loop modernization | Not started. Waiting for real-model numbers. | — |
+| 3 Loop modernization | Not started. Numbers in; waiting for the user's decision on the order. | — |
 | 4 Traces for self-improvement | Not started. | — |
 
 Also fixed: upstream bug in `KnowHowLoader.add_custom_document()` (missing `content_without_metadata`).
 
 Also added: `chat_compat=True` / `BIOMNI_CHAT_COMPAT=1` / `--chat-compat` for strict chat servers such as llama.cpp's `llama-server`. It sends observations as user messages, merges consecutive same-role messages, and applies the `</execute>` / `</solution>` stops on the client. Default off.
 
-**First real-model attempt (2026-12-06, Inkling 2 Mini on llama-server):** 0/2 smoke tasks, all protocol or budget problems, none from wrong answers. Details: `docs/sable/evals/2026-12-06-inkling-2-mini-smoke.md`. No comparison numbers yet.
+**First real-model attempt (2026-12-06, Inkling 2 Mini on llama-server):** 0/2 smoke tasks, all protocol or budget problems, none from wrong answers. Details: `docs/sable/evals/2026-12-06-inkling-2-mini-smoke.md`.
+
+**First real-model comparison (2026-12-06/07, Inkling 2 Mini, `--chat-compat`, low reasoning effort, retriever on):** skills 20/20, legacy 16/20, kernel check 3/3. Skills is faster (136 s vs 211 s per task) but uses about twice the input tokens. Runaway generation to the 8,192-token cap caused 3 of 4 failures and 80% of generation time. Results, failure analysis and a proposed Step 3 order: `docs/sable/evals/2026-12-06-inkling-2-mini.md`. Step 3 waits for the user's decision.
 
 ## Next job: real-model evaluation on the local model server
 

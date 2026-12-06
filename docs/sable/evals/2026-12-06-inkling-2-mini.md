@@ -1,6 +1,44 @@
 # 2026-12-06 · Inkling 2 Mini · skills vs legacy
 
-Status: core subset done: skills 9/9, legacy 8/9, kernel check 3/3. Skills on all 20 tasks: 20/20. Legacy on the remaining 11 running.
+Status: done. All runs finished; nothing is waiting on the user except the Step 3 decision (proposal at the end).
+
+## Summary (all 20 tasks)
+
+| | legacy (retriever on) | skills |
+|---|---|---|
+| Passed | **16/20** | **20/20** |
+| basic / sql / tool / knowhow / multistep / robust | 3/3 · 4/6 · 1/2 · 2/2 · 3/3 · 3/4 | 3/3 · 6/6 · 2/2 · 2/2 · 3/3 · 4/4 |
+| Wall time, all 20 tasks | 3.98 h | 0.77 h |
+| Paired, 16 tasks both passed: seconds per task | 211 | 136 |
+| … LLM calls per task | 6.7 | 5.8 |
+| … input tokens per task | 25,252 | 48,980 |
+| … output tokens per task | 975 | 693 |
+| … malformed turns per task | 1.1 | 0.9 |
+
+Kernel executor check (skills, 3 tasks): 3/3, neutral.
+
+Main findings:
+
+1. **Skills mode is at least as accurate and much faster.** It never lost a task that legacy passed. Its speed comes mainly from skipping the retrieval call (about 2 minutes of prompt processing per task), plus fewer output tokens; not from a smaller prompt.
+2. **Skills mode uses about twice the input tokens.** With the retriever on, legacy's agent prompt holds only the few selected resources (about 7,000 characters per call); skills mode always carries its catalog (about 30,000).
+3. **Runaway generation is the dominant failure and cost.** 17 of 299 LLM calls (6%) ran to A1's 8,192-token output cap; they took 149 of 186 minutes of generation time (80%). No call landed between 2,000 and 8,000 tokens: a call either finishes short or runs away. The 17 came in three episodes (legacy t11, t07, t09), each a run of 5 or 6 consecutive capped calls; once a task runs away, the retries run away too. A capped call ends without a tag, so it also counts as a malformed turn.
+4. **Malformed turns are frequent but mostly non-fatal** (about 1 per task in both modes), except when they come from runaway generation.
+
+### Failure classification (all 20 tasks)
+
+| Cause | legacy | skills |
+|---|---|---|
+| Skill not loaded | – | 0 |
+| Wrong tool use | 0 | 0 |
+| Tag/format errors, fatal (11 consecutive malformed turns, t07) | 1 | 0 |
+| Reasoning error (t18: confirmed `ph` is absent but kept re-querying instead of answering) | 1 | 0 |
+| Context overflow | 0 | 0 |
+| Timeout from runaway generation (t11, t09) | 2 | 0 |
+| Protocol/server error | 0 | 0 |
+
+The t07 format failure is itself runaway generation: 6 of its 13 calls hit the cap (49,797 output tokens). So 3 of the 4 legacy failures trace back to runaway generation.
+
+Caveats: one model, one run per configuration, 20 tasks. That all runaway episodes fell in legacy runs may be chance; four failures out of twenty are not enough to call legacy worse on accuracy. The speed and token differences are consistent across tasks.
 
 ## Setup
 
@@ -68,7 +106,7 @@ What this shows:
 - **t11 failure: runaway generation, not a wrong answer.** The server log shows five consecutive calls that each ran to A1's 8,192-token output cap (8 to 9.5 minutes each) during this task, which used up the 3,600 s budget. The worker log is empty because A1's log is written only when a task ends. Whether the runaway text was reasoning or content is not recorded.
 - Malformed turns appear in both modes at similar rates (1.5 vs 1.2 per task). They are not specific to observations: in legacy t01 the very first reply was malformed. A1 does not print the rejected reply, so its content is not visible in the logs.
 
-### Failure classification (legacy + skills)
+### Failure classification, core subset only (see the summary for all 20)
 
 | Cause | legacy | skills |
 |---|---|---|
@@ -112,8 +150,52 @@ Report: `2026-12-06-inkling-2-mini-skills-rest.json`. **11/11 passed**, so skill
 | t19_most_missing | robust | 3 | 0 | 94 |
 | t20_duration | robust | 9 | 1 | 172 |
 
+## Remaining 11 tasks, legacy mode
+
+Report: `2026-12-06-inkling-2-mini-legacy-rest.json`. **8/11 passed**, so legacy passes **16/20** overall.
+
+| Task | Category | Pass | Calls | Output tok | Malformed | Seconds | Cause |
+|---|---|---|---|---|---|---|---|
+| t02_csv_mean | basic | yes | 4 | 344 | 0 | 161 | |
+| t03_csv_groupby | basic | yes | 4 | 469 | 0 | 169 | |
+| t05_sql_sequence | sql | yes | 5 | 538 | 0 | 168 | |
+| t07_maint_diff | sql | **no** | 13 | 49,797 | 11 | 3,461 | Call budget: 11 malformed turns in a row, 6 calls ran to the 8,192-token cap |
+| t08_outlier | sql | yes | 7 | 989 | 1 | 209 | |
+| t09_operator_fails | sql | **no** | – | – | – | 3,600 | Timeout: 6 consecutive calls at the 8,192-token cap (server log) |
+| t14_report_file | multistep | yes | 6 | 884 | 1 | 218 | |
+| t16_mad | multistep | yes | 7 | 995 | 1 | 201 | |
+| t18_missing_metric | robust | **no** | 13 | 2,068 | 1 | 282 | Call budget: found that only od600/viability/yield exist, then kept re-querying and listing the data-lake folder instead of answering |
+| t19_most_missing | robust | yes | 5 | 553 | 0 | 174 | |
+| t20_duration | robust | yes | 8 | 1,166 | 2 | 218 | |
+
+Skills mode answered t18 correctly ("no `ph` measurements exist … only od600, viability and yield").
+
 ## Decisions taken without the user (overnight run)
 
 - The first two report JSONs were committed with absolute local log paths (the local home directory). Replaced with `~/` in a follow-up commit; the earlier commits still contain them. Rewriting pushed history needs a force push, so that is left to the user.
 - Installing `matplotlib` (needed by `tests/test_executor.py::test_plots_become_images`) was deferred until the core runs and the kernel check finished, so all three configurations ran in the same environment. Installed afterwards: the sable suite now passes 47/47. The remaining-11 runs below have matplotlib installed; none of the eval tasks use it.
 - Legacy is about 4 minutes per task (without runaway calls), so the remaining 11 tasks run in **both** modes, skills first, to complete the 20-task comparison.
+
+## Proposal: what Step 3 should do first
+
+Against the criteria in CLAUDE.md ("What the numbers decide"):
+
+| Criterion | Result on this model | Consequence |
+|---|---|---|
+| Skills mode loses on `knowhow` or `tool` tasks | No. Skills 4/4 on these, legacy 3/4. The model loads skills when a task needs them and skips them otherwise. | No skill-description work needed before Step 3. Step 1 meets its acceptance criterion (no regression) on this model. |
+| Many malformed turns | About 1 per task in both modes. Usually recovered on the next call; fatal once (t07), and there it was caused by runaway generation. | A protocol problem, but secondary to runaway generation. |
+| Context overflow or long runs on `multistep` | No overflow (largest prompt about 51,000 characters, legacy's retrieval call; agent turns at most about 42,000; context 65,536 tokens); multistep 3/3 in both modes. | Context compaction can wait. |
+| Kernel worse than in-process | No (3/3, similar calls and time). | Nothing to investigate. |
+
+Proposed order:
+
+1. **Guard the loop against runaway and repeated malformed turns** (small, first). Runaway calls caused 3 of 4 failures and 80% of generation time, and never produced usable output.
+   - Make the per-call output cap configurable (it is hard-coded to 8,192 in `biomni/llm.py`). No useful call on this model exceeded 2,000 tokens; a 2,048 cap would have cut about 110 of the 149 runaway minutes. Default unchanged; opt-in like the other switches.
+   - Do not send a rejected (tag-less or capped) reply back in the history; send only the correction message. Today the rejected reply stays in the context, and in all three episodes the next calls ran away again.
+   - Stop or reset after N consecutive malformed turns instead of spending the whole call budget (t07 spent 11).
+   - Log each rejected reply and the size of its reasoning, so malformed turns can be explained. The rejected replies are not visible in today's logs.
+2. **Then `action_protocol="tools"`**, measured with the same setup, to see whether native tool calls remove the remaining short malformed turns. First check that llama-server's tool calling works with Inkling's chat template. Keep the XML protocol as the default.
+3. **Later: a smaller skills catalog.** Skills mode sends about twice the input tokens of legacy-with-retriever. This matters less on hosted models with prompt caching. Worth a look, not urgent.
+4. **Defer** context compaction and `delegate`: nothing in these runs needs them yet.
+
+Before fixing the order, run the core subset on the models the downstream agent actually uses. These local numbers are a stress test for a small reasoning model; the runaway behaviour may be specific to it.
