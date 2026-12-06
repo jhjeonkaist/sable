@@ -84,4 +84,5 @@ Non-fatal cost: malformed turns (an extra LLM call each) in 6 of 8 completed leg
 
 ## Decisions taken without the user (overnight run)
 
+- The first two report JSONs were committed with absolute local log paths (the local home directory). Replaced with `~/` in a follow-up commit; the earlier commits still contain them. Rewriting pushed history needs a force push, so that is left to the user.
 - Installing `matplotlib` (needed by `tests/test_executor.py::test_plots_become_images`) was deferred until the core runs and the kernel check finish, so all three configurations run in the same environment.

@@ -132,7 +132,7 @@
       "input_chars": 71493,
       "peak_input_chars": 50366,
       "seconds": 188.87,
-      "log": "/Users/jhjeon/sable_runs/legacy/t01_primes.log"
+      "log": "~/sable_runs/legacy/t01_primes.log"
     },
     {
       "task": "t04_sql_count",
@@ -150,7 +150,7 @@
       "input_chars": 83084,
       "peak_input_chars": 50435,
       "seconds": 193.84,
-      "log": "/Users/jhjeon/sable_runs/legacy/t04_sql_count.log"
+      "log": "~/sable_runs/legacy/t04_sql_count.log"
     },
     {
       "task": "t06_first_fail",
@@ -168,7 +168,7 @@
       "input_chars": 107390,
       "peak_input_chars": 50510,
       "seconds": 204.13,
-      "log": "/Users/jhjeon/sable_runs/legacy/t06_first_fail.log"
+      "log": "~/sable_runs/legacy/t06_first_fail.log"
     },
     {
       "task": "t10_spec_tool",
@@ -186,7 +186,7 @@
       "input_chars": 128879,
       "peak_input_chars": 50717,
       "seconds": 249.29,
-      "log": "/Users/jhjeon/sable_runs/legacy/t10_spec_tool.log"
+      "log": "~/sable_runs/legacy/t10_spec_tool.log"
     },
     {
       "task": "t11_alias_tool",
@@ -194,7 +194,7 @@
       "passed": false,
       "error": "timeout after 3600s",
       "seconds": 3599.98,
-      "log": "/Users/jhjeon/sable_runs/legacy/t11_alias_tool.log"
+      "log": "~/sable_runs/legacy/t11_alias_tool.log"
     },
     {
       "task": "t12_knowhow_clean",
@@ -212,7 +212,7 @@
       "input_chars": 181847,
       "peak_input_chars": 50650,
       "seconds": 426.43,
-      "log": "/Users/jhjeon/sable_runs/legacy/t12_knowhow_clean.log"
+      "log": "~/sable_runs/legacy/t12_knowhow_clean.log"
     },
     {
       "task": "t13_knowhow_drift",
@@ -230,7 +230,7 @@
       "input_chars": 91540,
       "peak_input_chars": 50636,
       "seconds": 203.61,
-      "log": "/Users/jhjeon/sable_runs/legacy/t13_knowhow_drift.log"
+      "log": "~/sable_runs/legacy/t13_knowhow_drift.log"
     },
     {
       "task": "t15_multihop",
@@ -248,7 +248,7 @@
       "input_chars": 110091,
       "peak_input_chars": 50567,
       "seconds": 233.24,
-      "log": "/Users/jhjeon/sable_runs/legacy/t15_multihop.log"
+      "log": "~/sable_runs/legacy/t15_multihop.log"
     },
     {
       "task": "t17_wrong_table",
@@ -266,7 +266,7 @@
       "input_chars": 74608,
       "peak_input_chars": 50446,
       "seconds": 165.78,
-      "log": "/Users/jhjeon/sable_runs/legacy/t17_wrong_table.log"
+      "log": "~/sable_runs/legacy/t17_wrong_table.log"
     }
   ]
 }

@@ -132,7 +132,7 @@
       "input_chars": 89419,
       "peak_input_chars": 30134,
       "seconds": 98.19,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t01_primes.log"
+      "log": "~/sable_runs/skills-inproc/t01_primes.log"
     },
     {
       "task": "t04_sql_count",
@@ -150,7 +150,7 @@
       "input_chars": 183448,
       "peak_input_chars": 31614,
       "seconds": 125.62,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t04_sql_count.log"
+      "log": "~/sable_runs/skills-inproc/t04_sql_count.log"
     },
     {
       "task": "t06_first_fail",
@@ -168,7 +168,7 @@
       "input_chars": 122403,
       "peak_input_chars": 31678,
       "seconds": 110.84,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t06_first_fail.log"
+      "log": "~/sable_runs/skills-inproc/t06_first_fail.log"
     },
     {
       "task": "t10_spec_tool",
@@ -186,7 +186,7 @@
       "input_chars": 314232,
       "peak_input_chars": 34021,
       "seconds": 148.51,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t10_spec_tool.log"
+      "log": "~/sable_runs/skills-inproc/t10_spec_tool.log"
     },
     {
       "task": "t11_alias_tool",
@@ -204,7 +204,7 @@
       "input_chars": 246015,
       "peak_input_chars": 31592,
       "seconds": 116.17,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t11_alias_tool.log"
+      "log": "~/sable_runs/skills-inproc/t11_alias_tool.log"
     },
     {
       "task": "t12_knowhow_clean",
@@ -222,7 +222,7 @@
       "input_chars": 340035,
       "peak_input_chars": 41530,
       "seconds": 238.7,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t12_knowhow_clean.log"
+      "log": "~/sable_runs/skills-inproc/t12_knowhow_clean.log"
     },
     {
       "task": "t13_knowhow_drift",
@@ -240,7 +240,7 @@
       "input_chars": 250620,
       "peak_input_chars": 33364,
       "seconds": 160.82,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t13_knowhow_drift.log"
+      "log": "~/sable_runs/skills-inproc/t13_knowhow_drift.log"
     },
     {
       "task": "t15_multihop",
@@ -258,7 +258,7 @@
       "input_chars": 289476,
       "peak_input_chars": 34188,
       "seconds": 165.39,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t15_multihop.log"
+      "log": "~/sable_runs/skills-inproc/t15_multihop.log"
     },
     {
       "task": "t17_wrong_table",
@@ -276,7 +276,7 @@
       "input_chars": 121410,
       "peak_input_chars": 31515,
       "seconds": 120.98,
-      "log": "/Users/jhjeon/sable_runs/skills-inproc/t17_wrong_table.log"
+      "log": "~/sable_runs/skills-inproc/t17_wrong_table.log"
     }
   ]
 }
