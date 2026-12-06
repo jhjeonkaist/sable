@@ -274,6 +274,7 @@ class KnowHowLoader:
             "name": name,
             "description": description,
             "content": content,
+            "content_without_metadata": self._strip_metadata(content),
             "filepath": None,
             "metadata": metadata,
         }
