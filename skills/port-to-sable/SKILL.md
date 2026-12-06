@@ -1,0 +1,35 @@
+---
+name: port-to-sable
+description: Port a downstream subclass of Biomni's A1 agent to the sable harness, one migration step at a time, checking for regressions after each step. Use when a codebase subclasses biomni.agent.A1 and wants sable's skills, executor isolation or loop changes.
+---
+
+# Porting an A1 subclass to sable
+
+You are working in a codebase that subclasses `biomni.agent.A1` (for example `class MyAgent(A1)`). The sable repository modernizes A1 in numbered steps. Your job is to bring those steps into this codebase one at a time without breaking it.
+
+## Before you change anything
+
+1. Read `docs/sable/MIGRATION.md` in the sable repository, sections 2 (Invariants) and 3 (Steps).
+2. In this codebase, list every method the subclass overrides and every attribute it sets. Write the list into a file `PORTING_NOTES.md` at the root of this codebase, with one line per override saying what it changes (prompt, configuration, domain content, tools, loop, execution).
+3. Find how this codebase installs Biomni (pip package, vendored copy, git dependency). Note it in `PORTING_NOTES.md`.
+4. Build or locate a regression set: real past queries with known good outcomes. Run it on the current code and save the results as the baseline. Do not continue without a baseline.
+
+## Applying a step
+
+For each step in order (1, 2, 3, 4), and only after the previous one is accepted:
+
+1. Read that step's section in `MIGRATION.md` and the commits that implement it in sable (`git log --grep "Step N"`).
+2. Point this codebase's Biomni dependency at the sable commit that completes the step.
+3. Enable the step's new option in the subclass's constructor call (for example `tool_selection="skills"`), leaving every other override as it is.
+4. Check each override in `PORTING_NOTES.md` against the step's notes for downstream code:
+   - Prompt and configuration overrides should need no change.
+   - Overrides that touch the loop, retrieval or execution may conflict. Read the new code path and adapt the override minimally, or keep the step's option off for now and record why.
+5. Run the regression set. Compare success rate, turns, tokens and time with the baseline.
+6. If anything regresses, turn the option off, record the failing cases in `PORTING_NOTES.md`, and stop for human review.
+7. If nothing regresses, commit with a message that names the sable step and commit, and update the baseline.
+
+## Rules
+
+- One step per change set. Never combine steps.
+- Never copy data, credentials or internal content from this codebase into the sable repository.
+- Keep the old behaviour reachable through configuration until a human has approved removing it.

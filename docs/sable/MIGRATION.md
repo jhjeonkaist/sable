@@ -1,0 +1,82 @@
+# Migrating Biomni A1 to a modern harness
+
+This document is the plan and the log for the sable migration. It is written so that a person or a coding agent can apply the same steps to a downstream `A1` subclass (see `skills/port-to-sable/SKILL.md`).
+
+Line numbers refer to upstream `snap-stanford/Biomni@7748868`.
+
+## 1. Where A1 stands
+
+### Tool selection
+- `A1.__init__` loads every tool description (`module2api`), data-lake item, software library and know-how document.
+- With `use_tool_retriever=True`, `go()` calls `_prepare_resources_for_retrieval()` (a1.py:1646), which sends the full resource list to the LLM through `ToolRetriever.prompt_based_retrieval()` (model/retriever.py:14). The model returns a subset, and `update_system_prompt_with_selected_resources()` (a1.py:1829) rebuilds the system prompt around it.
+- Cost: one extra LLM call per query, a prompt that grows with the catalogue, and a selection the main agent can't revise mid-task.
+- Know-how documents (`biomni/know_how/*.md`, loaded by `KnowHowLoader`) are already close to Agent Skills: markdown procedures with a short description.
+
+### Agent loop
+- `configure()` (a1.py:1289) builds a two-node LangGraph: `generate` → `execute` → `generate` …, with an optional `self_critic` node.
+- Actions are XML tags parsed by regex: `<execute>` (Python by default, `#!R`, `#!BASH`), `<solution>`, optional `<think>` (a1.py:1124-1142, 1415-1477). Malformed turns get a corrective message.
+- `go()` (a1.py:1759) streams with `recursion_limit=500` and a fixed `thread_id=42`. There is no context compaction, no sub-agents, and no parallel work: one context window carries the whole task.
+- Strength worth keeping: the XML protocol needs no native tool calling, so it works with models whose function calling is weak.
+
+### Code execution
+- Python runs through `run_python_repl()` (tool/support_tools.py:13), which calls `exec(command, _persistent_namespace)`: a module-level global dict inside the agent's own process.
+- `run_with_timeout()` (utils.py:183) runs that in a thread. A thread can't be killed cleanly, so a runaway cell can keep running after the timeout, and any code has the full permissions, memory and environment variables (API keys included) of the agent process.
+- R and Bash run as subprocesses, without isolation.
+
+## 2. Invariants
+
+Every step must keep these, so downstream subclasses keep working unchanged:
+
+1. Import path `biomni.agent.A1`.
+2. Constructor arguments and defaults. New features arrive as new keyword arguments that default to the old behaviour.
+3. Public methods: `go`, `go_stream`, `configure`, `add_tool`, `add_mcp`, `add_data`, `add_software`, and their `get_`/`list_`/`remove_` companions.
+4. Override hooks keep their names and signatures: `_generate_system_prompt`, `configure`, `update_system_prompt_with_selected_resources`.
+5. Return values of `go()` (`(log, final_content)`) and the event shape of `go_stream()`.
+6. Custom know-how directories and custom tools registered through `add_tool` behave the same.
+
+## 3. Steps
+
+Each step lands as its own small series of commits. A step is done when its acceptance checks pass and the baseline eval shows no regression.
+
+### Step 0: baseline evaluation harness
+- `sable_eval/`: a small task set (about 20–30 tasks) that runs offline, with deterministic checks: tool choice, code that must run, answers with known values. No data lake download required.
+- One runner for any OpenAI-compatible endpoint (`base_url`, `api_key`, `llm`), so the same tasks run against open-weight models (GLM, Kimi, Qwen, …) served by vLLM, llama.cpp or a gateway.
+- Records per task: success, turns, tokens, wall time, malformed-turn count.
+- **Accept when:** unmodified A1 produces a stored baseline report.
+- **Downstream:** build the same runner over your own task log and record your baseline before porting anything.
+
+### Step 1: skills and progressive disclosure
+- New `biomni/skills/`: a loader for the Agent Skills format (`<skill>/SKILL.md` with `name` and `description` frontmatter, plus optional `scripts/` and `references/`).
+- A converter that turns each know-how document, and each tool module's descriptions, into a skill folder. The original files stay; skills are generated alongside.
+- New mode `tool_selection="skills"`: the system prompt lists only skill names and descriptions. The agent loads a skill body on demand (an `<load_skill>` tag in XML mode, a `load_skill` tool in tool-calling mode).
+- Default stays `tool_selection="legacy"`.
+- **Accept when:** eval success ≥ baseline in skills mode, with fewer prompt tokens per task.
+- **Downstream:** move your domain know-how into skill folders. Prompt overrides in your subclass are untouched.
+
+### Step 2: executor isolation
+- New `biomni/exec/`: an `Executor` interface with `run(code, lang) -> Result` and `reset()`.
+  - `InProcessExecutor`: today's behaviour, kept for compatibility.
+  - `KernelExecutor` (new default candidate): a separate Python kernel process via `jupyter_client`. State persists between cells as before, timeouts actually kill, and the kernel's environment can be stripped of secrets.
+  - `SandboxExecutor`: the same interface over a container or microVM runtime (Docker, gVisor, microsandbox, or an E2B-compatible server), selected by configuration.
+- New argument `executor=` on `A1`, default `"inprocess"` until Step 0 numbers say otherwise.
+- **Accept when:** the eval passes on `KernelExecutor`; a runaway loop is killed at the timeout; the kernel can't read the agent's API-key variables.
+- **Downstream:** tools that rely on objects injected into `_persistent_namespace` need to be importable inside the kernel; the skill lists how to check.
+
+### Step 3: loop modernization
+- `action_protocol="xml" | "tools"`: keep the XML protocol and add a native tool-calling protocol (`execute_code`, `load_skill`, `finish`). Choose per model; the eval decides.
+- Context compaction: when the conversation passes a token threshold, older execute/observe pairs are summarised and large outputs are written to files the agent can reopen.
+- Sub-agents: a `delegate` action that runs a focused sub-task in a fresh context and returns only its result. Off by default.
+- Per-call `thread_id` instead of the fixed `42`.
+- Option under study: implementing this step on top of LangChain Deep Agents (already LangGraph-native) instead of extending the hand-built graph. Decide after Steps 1–2, based on how much of A1's graph survives.
+- **Accept when:** long-horizon tasks in the eval succeed at least as often, with lower peak context.
+
+### Step 4: traces for self-improvement
+- Structured trace export per run (JSONL): prompt, skills loaded, code cells, outputs (truncated), errors, timings, final answer.
+- A documented format that a scheduled job can read to propose edits to skills and tools.
+- **Accept when:** a run's trace can be replayed into a readable report and diffed against another run.
+
+## 4. Log
+
+| Date | Step | Change | Eval |
+|---|---|---|---|
+| 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |

@@ -1,0 +1,13 @@
+sable
+Copyright 2026 sable contributors
+
+This product is derived from Biomni (https://github.com/snap-stanford/Biomni),
+licensed under the Apache License, Version 2.0.
+Biomni: A General-Purpose Biomedical AI Agent. Huang et al.
+
+The initial commit of this repository is an unmodified snapshot of
+snap-stanford/Biomni at commit 7748868 (2026-11-16). All later changes are
+recorded in the git history of this repository.
+
+Third-party tools and databases integrated by Biomni may carry their own
+licenses; see license_info.md.
