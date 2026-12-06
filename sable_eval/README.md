@@ -31,6 +31,7 @@ Useful options:
 |---|---|
 | `--agent mypkg.agent:MyAgent` | Evaluate an `A1` subclass (or any factory with A1's constructor arguments) |
 | `--agent-kwargs '{"timeout_seconds": 300}'` | Extra constructor arguments |
+| `--tool-selection skills` | Run A1 in skills mode (Step 1); same as `--agent-kwargs '{"tool_selection": "skills"}'` |
 | `--no-tool-retriever` | Turn off A1's LLM-based resource retrieval. Match what you run in production. |
 | `--category sql,tool` / `--tasks t04_sql_count,...` | Run a subset |
 | `--max-llm-calls 40` | Per-task call budget; a task that exceeds it fails with `error: budget` |

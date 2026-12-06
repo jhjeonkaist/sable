@@ -88,7 +88,8 @@ def cmd_run(args):
         sys.exit("no tasks selected")
     cfg = {
         "agent": args.agent,
-        "agent_kwargs": json.loads(args.agent_kwargs) if args.agent_kwargs else {},
+        "agent_kwargs": {**({"tool_selection": args.tool_selection} if args.tool_selection else {}),
+                         **(json.loads(args.agent_kwargs) if args.agent_kwargs else {})},
         "llm": args.llm,
         "source": args.source or ("Custom" if args.base_url else None),
         "base_url": args.base_url,
@@ -164,6 +165,7 @@ def main(argv=None):
     r.add_argument("--base-url", help="OpenAI-compatible endpoint, e.g. http://localhost:8000/v1")
     r.add_argument("--api-key-env", help="name of the environment variable that holds the API key")
     r.add_argument("--source", help="Biomni source (Custom, OpenAI, Anthropic, ...); Custom if --base-url is given")
+    r.add_argument("--tool-selection", choices=["legacy", "skills"], help="A1 tool selection mode (default: agent default)")
     r.add_argument("--no-tool-retriever", action="store_true", help="disable A1's LLM-based resource retrieval")
     r.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
     r.add_argument("--tasks", help="comma-separated task ids")

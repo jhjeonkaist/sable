@@ -28,6 +28,10 @@ For each step in order (1, 2, 3, 4), and only after the previous one is accepted
 6. If anything regresses, turn the option off, record the failing cases in `PORTING_NOTES.md`, and stop for human review.
 7. If nothing regresses, commit with a message that names the sable step and commit, and update the baseline.
 
+## Step-specific notes
+
+- **Step 1 (skills).** Turn it on with the environment variable `BIOMNI_TOOL_SELECTION=skills`, so the subclass needs no code change for a first measurement. Then check: does the subclass override `configure()` itself (if so, port the skills branch from sable's `configure`), and does its system-prompt override still read well with the skill catalog appended? Domain know-how files and `add_tool` tools become skills automatically. Print `agent.skill_registry.catalog()` and save it in `PORTING_NOTES.md`, so a human can review the descriptions the model will use to choose skills; vague descriptions are the most common cause of skills mode doing worse.
+
 ## Rules
 
 - One step per change set. Never combine steps.

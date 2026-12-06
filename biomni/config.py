@@ -38,6 +38,11 @@ class BiomniConfig:
 
     # Tool settings
     use_tool_retriever: bool = True
+    # "legacy": list every tool and know-how document in the system prompt (or retrieve a subset).
+    # "skills": list only skill names and descriptions; the agent loads a skill with load_skill().
+    tool_selection: str = "legacy"
+    # Extra skill folders, separated by os.pathsep (each holds <skill>/SKILL.md).
+    skills_dirs: str | None = None
 
     # Data licensing settings
     commercial_mode: bool = False  # If True, excludes non-commercial datasets
@@ -64,6 +69,10 @@ class BiomniConfig:
             self.llm = os.getenv("BIOMNI_LLM") or os.getenv("BIOMNI_LLM_MODEL")
         if os.getenv("BIOMNI_USE_TOOL_RETRIEVER"):
             self.use_tool_retriever = os.getenv("BIOMNI_USE_TOOL_RETRIEVER").lower() == "true"
+        if os.getenv("BIOMNI_TOOL_SELECTION"):
+            self.tool_selection = os.getenv("BIOMNI_TOOL_SELECTION").strip().lower()
+        if os.getenv("BIOMNI_SKILLS_DIRS"):
+            self.skills_dirs = os.getenv("BIOMNI_SKILLS_DIRS")
         if os.getenv("BIOMNI_COMMERCIAL_MODE"):
             self.commercial_mode = os.getenv("BIOMNI_COMMERCIAL_MODE").lower() == "true"
         if os.getenv("BIOMNI_TEMPERATURE"):

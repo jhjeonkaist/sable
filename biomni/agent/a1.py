@@ -48,6 +48,12 @@ if os.path.exists(".env"):
     print("Loaded environment variables from .env")
 
 
+SKILLS_TOOL_DESC_NOTE = (
+    "Functions are not listed here. They are documented in skills; see the Skills section at the end. "
+    "Load a skill with load_skill(...) to see its functions and how to import them."
+)
+
+
 class AgentState(TypedDict):
     messages: list[BaseMessage]
     next_step: str | None
@@ -65,6 +71,8 @@ class A1:
         api_key: str | None = None,
         commercial_mode: bool | None = None,
         expected_data_lake_files: list | None = None,
+        tool_selection: str | None = None,
+        skills_dirs: list[str] | None = None,
     ):
         """Initialize the biomni agent.
 
@@ -77,6 +85,11 @@ class A1:
             base_url: Base URL for custom model serving (e.g., "http://localhost:8000/v1")
             api_key: API key for the custom LLM
             commercial_mode: If True, excludes datasets that require commercial licenses or are non-commercial only
+            tool_selection: "legacy" (default) lists every tool and know-how document in the system prompt,
+                or retrieves a subset when use_tool_retriever is True. "skills" lists only skill names and
+                descriptions and lets the agent load a skill with load_skill() while it works.
+            skills_dirs: Extra folders of skills (<dir>/<skill>/SKILL.md) for skills mode. A skill on disk
+                replaces a generated skill of the same name.
 
         """
         # Use default_config values for unspecified parameters
@@ -220,6 +233,18 @@ class A1:
 
         # Add timeout parameter
         self.timeout_seconds = timeout_seconds  # 10 minutes default timeout
+
+        # Skills mode (sable Step 1)
+        if tool_selection is None:
+            tool_selection = getattr(default_config, "tool_selection", "legacy") or "legacy"
+        if tool_selection not in ("legacy", "skills"):
+            raise ValueError(f"tool_selection must be 'legacy' or 'skills', not {tool_selection!r}")
+        self.tool_selection = tool_selection
+        if skills_dirs is None and getattr(default_config, "skills_dirs", None):
+            skills_dirs = [d for d in default_config.skills_dirs.split(os.pathsep) if d]
+        self.skills_dirs = list(skills_dirs or [])
+        self.skill_registry = None
+
         self.configure()
 
     def add_tool(self, api):
@@ -1365,17 +1390,33 @@ Each library is listed with its description to help you understand its functiona
                 )
             print(f"📚 Loading {len(know_how_docs)} know-how documents into system prompt")
 
-        self.system_prompt = self._generate_system_prompt(
-            tool_desc=tool_desc,
-            data_lake_content=data_lake_with_desc,
-            library_content_list=library_content_list,
-            self_critic=self_critic,
-            is_retrieval=False,
-            custom_tools=custom_tools if custom_tools else None,
-            custom_data=custom_data if custom_data else None,
-            custom_software=custom_software if custom_software else None,
-            know_how_docs=know_how_docs if know_how_docs else None,
-        )
+        if getattr(self, "tool_selection", "legacy") == "skills":
+            # Skills mode: tools and know-how move out of the prompt into skills.
+            self.skill_registry = self._build_skill_registry()
+            self.system_prompt = self._generate_system_prompt(
+                tool_desc=SKILLS_TOOL_DESC_NOTE,
+                data_lake_content=data_lake_with_desc,
+                library_content_list=library_content_list,
+                self_critic=self_critic,
+                is_retrieval=False,
+                custom_tools=None,
+                custom_data=custom_data if custom_data else None,
+                custom_software=custom_software if custom_software else None,
+                know_how_docs=None,
+            )
+            self.system_prompt += self._skills_prompt_section()
+        else:
+            self.system_prompt = self._generate_system_prompt(
+                tool_desc=tool_desc,
+                data_lake_content=data_lake_with_desc,
+                library_content_list=library_content_list,
+                self_critic=self_critic,
+                is_retrieval=False,
+                custom_tools=custom_tools if custom_tools else None,
+                custom_data=custom_data if custom_data else None,
+                custom_software=custom_software if custom_software else None,
+                know_how_docs=know_how_docs if know_how_docs else None,
+            )
 
         # Define the nodes
         def generate(state: AgentState) -> AgentState:
@@ -1766,7 +1807,7 @@ Each library is listed with its description to help you understand its functiona
         self.critic_count = 0
         self.user_task = prompt
 
-        if self.use_tool_retriever:
+        if self.use_tool_retriever and getattr(self, "tool_selection", "legacy") != "skills":
             selected_resources_names = self._prepare_resources_for_retrieval(prompt)
             self.update_system_prompt_with_selected_resources(selected_resources_names)
 
@@ -1803,7 +1844,7 @@ Each library is listed with its description to help you understand its functiona
         self.critic_count = 0
         self.user_task = prompt
 
-        if self.use_tool_retriever:
+        if self.use_tool_retriever and getattr(self, "tool_selection", "legacy") != "skills":
             selected_resources_names = self._prepare_resources_for_retrieval(prompt)
             self.update_system_prompt_with_selected_resources(selected_resources_names)
 
@@ -1989,8 +2030,62 @@ Each library is listed with its description to help you understand its functiona
         """Inject custom functions into the Python REPL execution environment.
         This makes custom tools available during code execution.
         """
-        custom_functions = getattr(self, "_custom_functions", {})
+        custom_functions = dict(getattr(self, "_custom_functions", {}) or {})
+        if getattr(self, "tool_selection", "legacy") == "skills" and self.skill_registry is not None:
+            custom_functions.update(self._skill_functions())
         inject_custom_functions_to_repl(custom_functions)
+
+    # ---- skills mode (sable Step 1) -------------------------------------------------
+
+    def _build_skill_registry(self):
+        """Collect the skills this agent offers. Override to add or filter skills.
+
+        Order matters: later sources replace earlier ones with the same name, so a
+        hand-written skill in skills_dirs can replace a generated one.
+        """
+        from biomni.skills import SkillRegistry
+        from biomni.skills.convert import skills_from_know_how, skills_from_tool_modules
+
+        registry = SkillRegistry()
+        custom_names = set(getattr(self, "_custom_functions", {}) or {})
+        for skill in skills_from_tool_modules(self.module2api, custom_names):
+            registry.add(skill)
+        if hasattr(self, "know_how_loader"):
+            for skill in skills_from_know_how(self.know_how_loader.documents):
+                registry.add(skill)
+        for d in getattr(self, "skills_dirs", []) or []:
+            registry.add_dir(d)
+        return registry
+
+    def _skills_prompt_section(self) -> str:
+        """The part of the system prompt that lists skills. Override to change the wording."""
+        return f"""
+
+Skills:
+Functions and know-how are organized as skills. Only their names and descriptions are listed below.
+Before using a function or following a procedure, load the skill that covers it inside an <execute> block:
+  <execute>load_skill("skill-name")</execute>
+That prints the skill: what it is for, how to import or call its functions, and its procedures.
+For full details of one function or one section: load_skill("skill-name", "item").
+list_skills() prints this list again. Load only what the task needs; you can load more skills at any time.
+Know-how skills hold rules and definitions that override general assumptions, so load the relevant ones first.
+----
+{self.skill_registry.catalog()}
+----
+"""
+
+    def _skill_functions(self) -> dict:
+        registry = self.skill_registry
+
+        def load_skill(name: str, item: str | None = None) -> None:
+            """Print a skill, or one item of it."""
+            print(registry.load(name, item))
+
+        def list_skills() -> None:
+            """Print the name and description of every skill."""
+            print(registry.catalog())
+
+        return {"load_skill": load_skill, "list_skills": list_skills}
 
     def create_mcp_server(self, tool_modules=None):
         """

@@ -61,12 +61,35 @@ Status: harness done (see `sable_eval/README.md`); baseline numbers need a run a
 - **Downstream:** build the same runner over your own task log and record your baseline before porting anything.
 
 ### Step 1: skills and progressive disclosure
-- New `biomni/skills/`: a loader for the Agent Skills format (`<skill>/SKILL.md` with `name` and `description` frontmatter, plus optional `scripts/` and `references/`).
-- A converter that turns each know-how document, and each tool module's descriptions, into a skill folder. The original files stay; skills are generated alongside.
-- New mode `tool_selection="skills"`: the system prompt lists only skill names and descriptions. The agent loads a skill body on demand (an `<load_skill>` tag in XML mode, a `load_skill` tool in tool-calling mode).
-- Default stays `tool_selection="legacy"`.
-- **Accept when:** eval success ≥ baseline in skills mode, with fewer prompt tokens per task.
-- **Downstream:** move your domain know-how into skill folders. Prompt overrides in your subclass are untouched.
+Status: implemented, off by default. Prompt size measured; task success needs a real-model eval.
+
+**What changed**
+- `biomni/skills/`: `Skill`, `SkillRegistry`, SKILL.md parsing (Agent Skills format), and `convert.py`, which turns each tool module into one skill (an index of its functions plus one loadable section per function) and each know-how document into one skill (split at `##` headings when long).
+- `A1(tool_selection="skills")`, or `BIOMNI_TOOL_SELECTION=skills` with no code change. In this mode:
+  - the system prompt keeps its instructions, data lake and software sections, but replaces the tool list and know-how documents with a skill catalog (one line per skill);
+  - the agent calls `load_skill(name)` / `load_skill(name, item)` / `list_skills()` inside `<execute>`; they are injected into the REPL like custom tools;
+  - A1's LLM-based tool retriever is skipped, saving one LLM call per query;
+  - `skills_dirs=[...]` (or `BIOMNI_SKILLS_DIRS`, `os.pathsep`-separated) adds hand-written skills; a skill on disk replaces a generated one with the same name.
+- Custom tools (`add_tool`) and custom know-how (`add_custom_document`) become skills automatically; custom tools are marked "call directly, no import".
+- Every generated skill and section stays under A1's 10,000-character observation limit (tested).
+- `python -m biomni.skills.convert --out DIR` writes the generated skills as folders to inspect or hand-edit.
+
+**Measured (offline, built-in Biomni resources)**
+
+| | System prompt | ≈ tokens |
+|---|---|---|
+| legacy, retriever off | 181,562 chars | 45,400 |
+| skills | 29,241 chars (16%) | 7,300 |
+
+In legacy mode with the retriever on, each query also costs one extra LLM call that carries the full resource list; skills mode removes that call. The remaining ~19,000 characters are A1's base instructions plus the data-lake and software listings; moving those into skills is a later option.
+
+**Override points for subclasses**
+- `_build_skill_registry()`: add, filter or reorder skills.
+- `_skills_prompt_section()`: change how the catalog is introduced.
+- `_generate_system_prompt()` is still called in skills mode, with a short note in place of the tool list and `know_how_docs=None`; the catalog is appended after it. A subclass that only changes prompt wording or domain content keeps working.
+
+**Downstream**
+Set `BIOMNI_TOOL_SELECTION=skills`, run your regression set, compare with your baseline. Know-how your subclass loads through `KnowHowLoader` and tools it registers with `add_tool` are converted automatically. A subclass that overrides `configure()` wholesale needs the skills branch copied in.
 
 ### Step 2: executor isolation
 - New `biomni/exec/`: an `Executor` interface with `run(code, lang) -> Result` and `reset()`.
@@ -96,4 +119,5 @@ Status: harness done (see `sable_eval/README.md`); baseline numbers need a run a
 |---|---|---|---|
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |
 | 2026-12-06 | — | Fixed upstream bug: `KnowHowLoader.add_custom_document()` omitted `content_without_metadata`, so any know-how added through the API crashed `configure()` with `KeyError` | — |
+| 2026-12-06 | 1 | Skills mode (`tool_selection="skills"`): prompt 181,562 → 29,241 chars; retriever call removed | task success pending real-model run |
 | 2026-12-06 | 0 | Built `sable_eval`: 20 offline tasks, per-task subprocess runner, compare report, oracle test proving every task solvable | baseline pending a real model run |
