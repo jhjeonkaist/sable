@@ -46,6 +46,10 @@ class BiomniConfig:
     # Where <execute> code runs: "inprocess" (original exec() in the agent process) or
     # "kernel" (a separate IPython kernel per agent: real timeouts, scrubbed credentials).
     executor: str = "inprocess"
+    # Strict chat-API compatibility (e.g. llama.cpp llama-server, some vLLM templates):
+    # send observations as user messages, merge consecutive same-role messages, and
+    # apply the </execute> / </solution> stops on the client instead of the server.
+    chat_compat: bool = False
 
     # Data licensing settings
     commercial_mode: bool = False  # If True, excludes non-commercial datasets
@@ -74,6 +78,8 @@ class BiomniConfig:
             self.use_tool_retriever = os.getenv("BIOMNI_USE_TOOL_RETRIEVER").lower() == "true"
         if os.getenv("BIOMNI_TOOL_SELECTION"):
             self.tool_selection = os.getenv("BIOMNI_TOOL_SELECTION").strip().lower()
+        if os.getenv("BIOMNI_CHAT_COMPAT"):
+            self.chat_compat = os.getenv("BIOMNI_CHAT_COMPAT").strip().lower() in ("1", "true", "yes", "on")
         if os.getenv("BIOMNI_EXECUTOR"):
             self.executor = os.getenv("BIOMNI_EXECUTOR").strip().lower()
         if os.getenv("BIOMNI_SKILLS_DIRS"):

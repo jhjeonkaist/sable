@@ -48,6 +48,37 @@ if os.path.exists(".env"):
     print("Loaded environment variables from .env")
 
 
+COMPAT_STOP_TAGS = ("</execute>", "</solution>")
+
+
+def compat_messages(messages: list) -> list:
+    """Make a message list acceptable to strict chat servers.
+
+    A1 stores each observation as an assistant message right after the assistant's
+    <execute> turn. Servers that enforce role alternation reject that. Observations
+    become user messages, and consecutive messages with the same role are merged.
+    The agent's own state is not changed.
+    """
+    out = []
+    for m in messages:
+        if isinstance(m, AIMessage) and str(m.content).lstrip().startswith("<observation>"):
+            m = HumanMessage(content=m.content)
+        if out and not isinstance(m, SystemMessage) and type(out[-1]) is type(m):
+            out[-1] = type(m)(content=f"{out[-1].content}\n\n{m.content}")
+        else:
+            out.append(m)
+    return out
+
+
+def cut_after_first_stop(text: str) -> str:
+    """Keep text up to and including the first </execute> or </solution>."""
+    hits = [(text.find(t), t) for t in COMPAT_STOP_TAGS if t in text]
+    if not hits:
+        return text
+    i, tag = min(hits)
+    return text[: i + len(tag)]
+
+
 SKILLS_TOOL_DESC_NOTE = (
     "Functions are not listed here. They are documented in skills; see the Skills section at the end. "
     "Load a skill with load_skill(...) to see its functions and how to import them."
@@ -75,6 +106,7 @@ class A1:
         skills_dirs: list[str] | None = None,
         executor=None,
         executor_options: dict | None = None,
+        chat_compat: bool | None = None,
     ):
         """Initialize the biomni agent.
 
@@ -96,6 +128,10 @@ class A1:
                 process. "kernel" runs it in a separate IPython kernel owned by this agent, with real
                 timeouts and credential-like environment variables removed. An Executor instance is used as is.
             executor_options: Keyword arguments for the executor, e.g. {"env_passthrough": ["DB_*"]}.
+            chat_compat: For OpenAI-compatible servers with strict chat rules (llama.cpp's llama-server,
+                some vLLM chat templates). Sends observations as user messages, merges consecutive
+                same-role messages, and applies the </execute> / </solution> stops on the client, so a
+                reasoning model that mentions a tag while thinking is not cut off. Default False.
 
         """
         # Use default_config values for unspecified parameters
@@ -258,6 +294,11 @@ class A1:
             executor = getattr(default_config, "executor", "inprocess") or "inprocess"
         self._executor = make_executor(executor, executor_options, timeout=self.timeout_seconds)
         self.executor_kind = executor if isinstance(executor, str) else type(executor).__name__
+
+        # Strict chat-API compatibility (sable, ahead of Step 3)
+        if chat_compat is None:
+            chat_compat = bool(getattr(default_config, "chat_compat", False))
+        self.chat_compat = bool(chat_compat)
 
         self.configure()
 
@@ -1442,7 +1483,10 @@ Each library is listed with its description to help you understand its functiona
                 system_prompt += "\n\nIMPORTANT FOR GPT MODELS: You MUST use XML tags <execute> or <solution> in EVERY response. Do not use markdown code blocks (```) - use <execute> tags instead."
 
             messages = [SystemMessage(content=system_prompt)] + state["messages"]
-            response = self.llm.invoke(messages)
+            if getattr(self, "chat_compat", False):
+                response = self._llm_without_stop().invoke(compat_messages(messages))
+            else:
+                response = self.llm.invoke(messages)
 
             # Normalize Responses API content blocks (list of dicts) into a plain string
             content = response.content
@@ -1464,6 +1508,9 @@ Each library is listed with its description to help you understand its functiona
             else:
                 # Fallback to string conversion for legacy content
                 msg = str(content)
+
+            if getattr(self, "chat_compat", False):
+                msg = cut_after_first_stop(msg)
 
             # Enhanced parsing for better OpenAI compatibility
             # Check for incomplete tags and fix them
@@ -2054,6 +2101,18 @@ Each library is listed with its description to help you understand its functiona
         if getattr(self, "tool_selection", "legacy") == "skills" and self.skill_registry is not None:
             custom_functions.update(self._skill_functions())
         inject_custom_functions_to_repl(custom_functions)
+
+    # ---- strict chat-API compatibility ------------------------------------------------
+
+    def _llm_without_stop(self):
+        """self.llm with server-side stop sequences removed (chat_compat applies them client-side)."""
+        llm = self.llm
+        if getattr(llm, "stop", None):
+            try:
+                return llm.model_copy(update={"stop": None})
+            except Exception:
+                return llm
+        return llm
 
     # ---- executor (sable Step 2) ------------------------------------------------------
 

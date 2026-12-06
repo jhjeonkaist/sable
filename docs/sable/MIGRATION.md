@@ -132,6 +132,7 @@ Set `BIOMNI_EXECUTOR=kernel`. Then check each tool the subclass registers: does 
 |---|---|---|---|
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |
 | 2026-12-06 | — | Fixed upstream bug: `KnowHowLoader.add_custom_document()` omitted `content_without_metadata`, so any know-how added through the API crashed `configure()` with `KeyError` | — |
+| 2026-12-06 | — | `chat_compat` option for strict chat servers (observations as user messages, client-side stops), after the first local smoke test failed on protocol issues; see `docs/sable/evals/2026-12-06-inkling-2-mini-smoke.md` | smoke: 0/2, protocol |
 | 2026-12-06 | 2 | Kernel executor (`executor="kernel"`): per-agent kernel, interrupt/restart timeouts, credential scrubbing, tools and skills bridged into the kernel; oracle eval passes under it | task success pending real-model run |
 | 2026-12-06 | 1 | Skills mode (`tool_selection="skills"`): prompt 181,562 → 29,241 chars; retriever call removed | task success pending real-model run |
 | 2026-12-06 | 0 | Built `sable_eval`: 20 offline tasks, per-task subprocess runner, compare report, oracle test proving every task solvable | baseline pending a real model run |

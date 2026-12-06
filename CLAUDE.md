@@ -63,36 +63,33 @@ Disk space may be limited. Install with `pip install --no-cache-dir ...` and don
 
 Also fixed: upstream bug in `KnowHowLoader.add_custom_document()` (missing `content_without_metadata`).
 
-**Nothing has been measured on a real model yet.** All verification so far used a scripted fake LLM. That is the next job.
+Also added: `chat_compat=True` / `BIOMNI_CHAT_COMPAT=1` / `--chat-compat` for strict chat servers such as llama.cpp's `llama-server`. It sends observations as user messages, merges consecutive same-role messages, and applies the `</execute>` / `</solution>` stops on the client. Default off.
+
+**First real-model attempt (2026-12-06, Inkling 2 Mini on llama-server):** 0/2 smoke tasks, all protocol or budget problems, none from wrong answers. Details: `docs/sable/evals/2026-12-06-inkling-2-mini-smoke.md`. No comparison numbers yet.
 
 ## Next job: real-model evaluation on the local model server
 
-Goal: success rate and cost for three configurations on the same model, to decide what Step 3 should prioritize.
+Goal: success rate and cost for skills vs legacy on the same model, to decide what Step 3 should prioritize. Read the smoke-test record first: `docs/sable/evals/2026-12-06-inkling-2-mini-smoke.md`.
 
-1. **Find the endpoint.** Check whether a llama.cpp server (`llama-server`) or another OpenAI-compatible server is running, which model it serves, its context size (`-c` / `n_ctx`, also visible at `GET /props`), and whether other services depend on it. Report this to the user.
-2. **Context size.** Legacy mode sends a system prompt of about 45,000 tokens, so it needs a context of at least 65,536. Skills mode needs about 16,384 or more. If the server's context is too small, ask the user before changing anything (rule 5). If legacy can't fit, run it anyway and record the failures: that is a valid result.
-3. **Ask the user** whether their downstream agent runs with A1's tool retriever on or off. Biomni's default is on. Use the same setting for the legacy run (`--no-tool-retriever` if off).
-4. **Smoke test** with two tasks before the full runs:
+**Always pass `--chat-compat` with llama-server.** Without it every task fails on the second call (HTTP 400) or returns empty content.
+
+1. **Server.** A test `llama-server` for Inkling 2 Mini may already be running on port 8090 (PID in `~/sable_runs/llama-server.pid`, about 17 GB of memory). Another service may use port 8080; the two together don't fit in memory. Rule 5 applies: ask the user before starting, stopping or restarting any server, and say which one.
+2. **Reasoning length.** Inkling's reasoning can't be turned off, and at about 15.6 tok/s a call that hits the 8,192-token cap takes about 9 minutes. With the user's approval, restart the test server with low reasoning effort (`--reasoning-effort low`, or the server's equivalent). Check one call's `usage` (reasoning vs content tokens) before the runs and report it.
+3. **Ask the user** whether their downstream agent runs with A1's tool retriever on or off (Biomni's default is on). Use the same setting for the legacy run.
+4. **Core subset first**, not all 20 tasks. Covers every category and the tasks where skills and legacy should differ most:
    ```bash
-   export LOCAL_KEY=none   # llama-server without --api-key accepts any key
-   COMMON="--llm local --base-url http://localhost:8080/v1 --api-key-env LOCAL_KEY --timeout 1800 --max-llm-calls 30 --jobs 1"
-   python -m sable_eval run $COMMON --tool-selection skills --tasks t01_primes,t04_sql_count --workdir ~/sable_runs/smoke --out results/smoke.json
-   ```
-   Use `--jobs 1` unless the server has several parallel slots.
-5. **Full runs**, in this order (fastest first), in `tmux` or with `nohup` because each can take hours on a local model:
-   ```bash
+   export LOCAL_KEY=none
+   CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
+   COMMON="--llm local --base-url http://localhost:8090/v1 --api-key-env LOCAL_KEY --chat-compat --timeout 3600 --max-llm-calls 12 --jobs 1 --tasks $CORE"
+   python -m sable_eval run $COMMON --tool-selection skills --tasks t01_primes,t04_sql_count --workdir ~/sable_runs/smoke2 --out results/smoke2.json
    python -m sable_eval run $COMMON --tool-selection skills --executor inprocess --label skills-inproc --workdir ~/sable_runs/skills-inproc --out results/skills-inproc.json
-   python -m sable_eval run $COMMON --tool-selection skills --executor kernel    --label skills-kernel --workdir ~/sable_runs/skills-kernel --out results/skills-kernel.json
    python -m sable_eval run $COMMON --tool-selection legacy --executor inprocess --label legacy        --workdir ~/sable_runs/legacy        --out results/legacy.json
    ```
-   If several tasks fail in a row, read `<workdir>/<task>.log` and decide whether it is the model or the environment. Fix environment problems and rerun those tasks.
-6. **Analyze.**
-   ```bash
-   python -m sable_eval compare results/legacy.json results/skills-inproc.json
-   python -m sable_eval compare results/skills-inproc.json results/skills-kernel.json
-   ```
-   For every failed task, classify the cause from its log: skill not loaded; wrong tool use; tag/format errors (malformed turns); reasoning or arithmetic error; context overflow; timeout or call budget. Report a table per category to the user in Korean.
-7. **Record.** Copy the three reports to `docs/sable/evals/2026-MM-DD-<model>-<label>.json` (results/ is git-ignored), write `docs/sable/evals/2026-MM-DD-<model>.md` with the summary and failure analysis, add a line to MIGRATION.md §4, commit and push. Reports contain only synthetic fixture data, so they are safe to publish; check before committing anyway.
+   (The second `--tasks` on the smoke line overrides `$CORE`.) Run each in `tmux` or with `nohup`. Report the time per task after the first few tasks; if a task averages over 30 minutes, stop and ask the user before continuing.
+5. **Kernel executor:** don't spend a full run on it locally. It changes only where code runs, and the oracle tests already cover it. Run `--executor kernel` on two or three tasks as a sanity check only.
+6. **Analyze.** `python -m sable_eval compare results/legacy.json results/skills-inproc.json`. For every failed task, classify the cause from its log: skill not loaded; wrong tool use; tag/format errors (malformed turns); reasoning or arithmetic error; context overflow; timeout or call budget; protocol/server error. Report a table per category to the user in Korean.
+7. **Record.** Copy the reports to `docs/sable/evals/2026-MM-DD-<model>-<label>.json` (results/ is git-ignored), write `docs/sable/evals/2026-MM-DD-<model>.md` with the summary and failure analysis, add a line to MIGRATION.md §4, commit and push.
+8. **If Inkling is too slow even with low effort,** stop and ask the user. Options to offer: a model whose reasoning can be switched off (non-thinking mode), or skipping local runs and measuring on the downstream environment's models instead. Local numbers are a stress test for a small model; the decision that matters is on the models the downstream agent actually uses.
 
 ## What the numbers decide
 
