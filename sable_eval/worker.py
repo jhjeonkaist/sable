@@ -175,6 +175,7 @@ def main(argv=None):
         ]
         result["rejected_reasoning_has_tag"] = sum(1 for r in rejected if r.get("reasoning_has_tag"))
         result["rejected_runaway"] = sum(1 for r in rejected if r.get("runaway"))
+        result["rejected_with_tool_calls"] = sum(1 for r in rejected if r.get("tool_calls"))
     except BudgetExceeded as e:
         result["error"] = f"budget: {e}"
     except Exception as e:  # noqa: BLE001 - every failure is a result

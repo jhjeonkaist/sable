@@ -164,3 +164,19 @@ def test_rejected_record_includes_reasoning(tmp_path):
     r = agent.rejected_replies[0]
     assert r["chars"] == 0 and r["finish_reason"] == "stop" and r["runaway"] is False
     assert r["reasoning_has_tag"] is True and r["reasoning_tail"].endswith("</execute>")
+
+
+def test_rejected_record_includes_native_tool_calls(tmp_path):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from biomni.agent import A1
+
+    agent = A1(path=str(tmp_path), loop_guard=True, **KW)
+    agent.llm = GenericFakeChatModel(messages=iter([
+        AIMessage(content="", tool_calls=[{"name": "lookup_spec", "args": {"protocol": "P-A"}, "id": "c1"}],
+                  response_metadata={"finish_reason": "tool_calls"}),
+        AIMessage(content="<solution>ok</solution>"),
+    ]))
+    agent.go("q")
+    r = agent.rejected_replies[0]
+    assert r["chars"] == 0 and r["tool_calls"] == [{"name": "lookup_spec", "args": "{'protocol': 'P-A'}"}]

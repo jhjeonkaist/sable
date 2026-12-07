@@ -2199,12 +2199,23 @@ Each library is listed with its description to help you understand its functiona
             "reasoning_chars": len(reasoning),
             "reasoning_tail": reasoning[-REJECTED_PREVIEW_CHARS:],
             "reasoning_has_tag": bool(TAG_BLOCK_RE.search(reasoning)),
+            # A model with native tool calling may answer with a tool call instead of text;
+            # OpenAI-compatible servers put it in tool_calls, which A1's text protocol ignores.
+            "tool_calls": [
+                {"name": tc.get("name"), "args": str(tc.get("args"))[:200]}
+                for tc in (getattr(response, "tool_calls", None) or [])
+            ]
+            + [
+                {"name": tc.get("name"), "args": str(tc.get("args"))[:200], "invalid": True}
+                for tc in (getattr(response, "invalid_tool_calls", None) or [])
+            ],
         }
         self.rejected_replies.append(record)
         print(
             f"Rejected reply without a valid tag: {record['chars']} chars, finish_reason={finish}, "
             f"output_tokens={record['output_tokens']}, reasoning_chars={record['reasoning_chars']}, "
-            f"reasoning_has_tag={record['reasoning_has_tag']}, runaway={runaway}"
+            f"reasoning_has_tag={record['reasoning_has_tag']}, runaway={runaway}, "
+            f"tool_calls={[t['name'] for t in record['tool_calls']]}"
         )
 
         preview = msg.strip()[:REJECTED_PREVIEW_CHARS]
