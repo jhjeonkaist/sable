@@ -28,11 +28,12 @@ Reply in **Korean**. Code, comments, docs and commit messages in this repository
 | Path | What |
 |---|---|
 | `biomni/agent/a1.py` | The A1 agent. sable changes are marked with "sable Step N" comments. |
+| `biomni/agent/actions.py` | Step 3: function schemas and prompt text for the tools action protocol. |
 | `biomni/skills/` | Step 1: Agent Skills registry, SKILL.md parsing, converter (tool modules and know-how to skills). |
 | `biomni/exec/` | Step 2: `Executor` interface, `InProcessExecutor`, `KernelExecutor` (IPython kernel per agent), `kernel_helpers` (runs inside the kernel). |
 | `biomni/config.py` | `BiomniConfig`, including `tool_selection`, `skills_dirs`, `executor` and their `BIOMNI_*` env vars. |
-| `sable_eval/` | Step 0: offline eval harness (20 tasks, deterministic fixtures, subprocess per task, compare). See its README. |
-| `tests/test_sable_eval.py`, `tests/test_skills.py`, `tests/test_executor.py` | sable tests. No API key or network needed (scripted fake LLM). |
+| `sable_eval/` | Step 0: offline eval harness (20 tasks, deterministic fixtures, subprocess per task, compare), `probe` (endpoint capabilities) and `matrix` (several configurations, one summary). See its README. |
+| `tests/test_sable_eval.py`, `tests/test_skills.py`, `tests/test_executor.py`, `tests/test_chat_compat.py`, `tests/test_loop_guard.py`, `tests/test_tools_protocol.py`, `tests/test_probe.py` | sable tests. No API key or network needed (scripted fake LLM). |
 | `tests/test_fda_*.py` | Upstream tests; they need network. Not part of the sable suite. |
 | `skills/port-to-sable/SKILL.md` | Instructions a downstream coding agent follows to port each step. Update it whenever a step changes what downstream code must do. |
 | `docs/sable/MIGRATION.md` | Plan, prior art, invariants, per-step status and notes, change log. |
@@ -43,7 +44,7 @@ Reply in **Korean**. Code, comments, docs and commit messages in this repository
 ```bash
 python3 -m venv .venv && . .venv/bin/activate      # Python >= 3.11
 pip install --no-cache-dir -e ".[kernel]" langgraph langchain-openai langchain-anthropic pandas tqdm pytest ruff
-pytest tests/test_sable_eval.py tests/test_skills.py tests/test_executor.py -q
+pytest tests/test_sable_eval.py tests/test_skills.py tests/test_executor.py tests/test_chat_compat.py tests/test_loop_guard.py tests/test_tools_protocol.py tests/test_probe.py -q
 ruff check biomni/skills biomni/exec sable_eval tests/test_*.py --select E,F,W --ignore E501
 ```
 
@@ -51,7 +52,7 @@ Creating `A1` directly downloads an 11 GB data lake unless you pass `expected_da
 
 Disk space may be limited. Install with `pip install --no-cache-dir ...` and don't install extras the task doesn't need (the `gradio` extra, Biomni's full `biomni_env` conda environment). The sable setup above needs about 450 MB for the venv plus a few MB for the repo; eval runs add tens of MB of work directories and logs under `--workdir`.
 
-## Current status (2026-12-06)
+## Current status (2026-12-07)
 
 | Step | State | Switch |
 |---|---|---|
@@ -59,8 +60,8 @@ Disk space may be limited. Install with `pip install --no-cache-dir ...` and don
 | 1 Skills, progressive disclosure | Done, default off. System prompt 181,562 → 29,241 chars. | `tool_selection="skills"` / `BIOMNI_TOOL_SELECTION=skills` |
 | 2 Executor isolation | Done, default off. Per-agent kernel, real timeouts, credential scrubbing. | `executor="kernel"` / `BIOMNI_EXECUTOR=kernel` |
 | 3a Loop guards | Measured, default off. Output cap, runaway-only stubs, rejected-reply records (reasoning, tool calls, raw tokens with `--logprobs`), stop only after consecutive runaway replies. On Inkling 2 Mini: no gain and no loss vs unguarded (8/9 vs 8–9/9); the cap fired 3 times, on degenerate repetition loops. | `loop_guard=True`, `max_output_tokens=N` / `BIOMNI_LOOP_GUARD`, `BIOMNI_MAX_OUTPUT_TOKENS` / `--loop-guard`, `--max-output-tokens` |
-| 3 Loop modernization (rest) | Next after 3a is measured: `action_protocol="tools"`. Then maybe a smaller skills catalog. Compaction and `delegate` deferred. | — |
-| 4 Traces for self-improvement | Not started. | — |
+| 3 Loop modernization | Implemented, default off, not yet measured on a real model. `action_protocol="tools"` (execute_code, load_skill, delegate, finish; tag fallback; `tool_choice`, `echo_reasoning`), long outputs to files, compaction, delegate. | `action_protocol`, `tool_choice`, `echo_reasoning`, `observation_max_chars`, `compact_after_chars`, `delegate` / `BIOMNI_*` / `--action-protocol`, `--tool-choice`, `--echo-reasoning`, `--observation-max-chars`, `--compact-after-chars`, `--delegate` |
+| 4 Traces for self-improvement | Implemented, default off. One JSONL per run (format in MIGRATION.md §3, Step 4). | `trace_dir` / `BIOMNI_TRACE_DIR` / `--traces` |
 
 Also fixed: upstream bug in `KnowHowLoader.add_custom_document()` (missing `content_without_metadata`).
 
@@ -70,11 +71,11 @@ Also added: `chat_compat=True` / `BIOMNI_CHAT_COMPAT=1` / `--chat-compat` for st
 
 **First real-model comparison (2026-12-06/07, Inkling 2 Mini, `--chat-compat`, low reasoning effort, retriever on):** skills 20/20, legacy 16/20, kernel check 3/3. Skills is faster (136 s vs 211 s per task) but uses about twice the input tokens. Runaway generation to the 8,192-token cap caused 3 of 4 failures and 80% of generation time. Results, failure analysis and a proposed Step 3 order: `docs/sable/evals/2026-12-06-inkling-2-mini.md`. Step 3 waits for the user's decision.
 
-## Next job: none (paused)
+## Next job: none (waiting for the target-endpoint matrix)
 
-Work on the local test model (Inkling 2 Mini) is **paused by the user's decision** (2026-12-07). Its results vary by about one task between identical runs, and its quirks may not carry over to the models that matter. The next measurement happens on other endpoints, outside this machine, following "Running on your own endpoint" in `sable_eval/README.md`. The planned logprobs check (`--logprobs`, see `docs/sable/evals/2026-12-07-inkling-2-mini-guards5.md`) is not run.
+Steps 3 and 4 are implemented (opt-in) and tested with scripted fake models only. The user runs `sable_eval probe` and `sable_eval matrix` on the target endpoints, outside this machine, following "Running on your own endpoint" in `sable_eval/README.md`, and brings back `summary.md`. The decisions below follow from it.
 
-Do not start the 8090 test server or any eval run unless the user asks. If asked to resume, start from the guards5 record.
+Work on the local test model (Inkling 2 Mini) is paused by the user's decision (2026-12-07): its results vary by about one task between identical runs. Do not start the 8090 test server or any eval run unless the user asks. If asked to resume, start from `docs/sable/evals/2026-12-07-inkling-2-mini-guards5.md`; a local `matrix` run is a cheap smoke test of the new configurations.
 
 ## What the numbers decide
 
@@ -83,9 +84,9 @@ Do not start the 8090 test server or any eval run unless the user asks. If asked
 - **Context overflow or long runs** on `multistep` → Step 3 starts with context compaction.
 - **Kernel worse than in-process** → investigate before anything else; it should be neutral. Look for tool binding warnings ("KernelExecutor: binding tools reported") and missing environment variables.
 
-## Step 3 sketch (start only after the evaluation)
+## Step 3 notes
 
-See MIGRATION.md §3, Step 3. Candidates: `action_protocol="xml" | "tools"` with tools `execute_code`, `load_skill`, `finish`; context compaction past a token threshold, with large outputs written to files; a `delegate` action that runs a sub-task in a fresh context; per-call `thread_id` instead of the fixed `42`. Decide between extending A1's hand-built LangGraph and building on LangChain Deep Agents once the numbers are in. Keep the XML protocol available: it works with models whose tool calling is weak.
+See MIGRATION.md §3, Step 3. Built on A1's hand-built LangGraph (two branches in `generate` and `execute`, one conditional edge), not Deep Agents. Keep the XML protocol as the default: it works with models whose tool calling is weak. Per-call `thread_id` was left out on purpose (see MIGRATION.md).
 
 ## Prior art worth reading
 

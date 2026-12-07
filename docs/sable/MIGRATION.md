@@ -129,22 +129,41 @@ Status: implemented, off by default (`loop_guard=True` / `BIOMNI_LOOP_GUARD=1`; 
 **Downstream:** set `BIOMNI_LOOP_GUARD=1`, and `BIOMNI_MAX_OUTPUT_TOKENS` to a cap above the longest useful reply seen in your logs (check `rejected_replies` and `capped_calls` in a regression run first).
 
 ### Step 3: loop modernization
-- `action_protocol="xml" | "tools"`: keep the XML protocol and add a native tool-calling protocol (`execute_code`, `load_skill`, `finish`). Choose per model; the eval decides.
-- Context compaction: when the conversation passes a token threshold, older execute/observe pairs are summarised and large outputs are written to files the agent can reopen.
-- Sub-agents: a `delegate` action that runs a focused sub-task in a fresh context and returns only its result. Off by default.
-- Per-call `thread_id` instead of the fixed `42`.
-- Option under study: implementing this step on top of LangChain Deep Agents (already LangGraph-native) instead of extending the hand-built graph. Decide after Steps 1–2, based on how much of A1's graph survives.
-- **Accept when:** long-horizon tasks in the eval succeed at least as often, with lower peak context.
+
+**Status (2026-12-07): implemented, all opt-in, default off; not yet measured on a real model.** Built before measuring, by decision, so that one session on the target endpoints can compare every configuration at once (`sable_eval matrix`).
+
+- **`action_protocol="tools"`** (`BIOMNI_ACTION_PROTOCOL=tools`). The model acts through native function calls: `execute_code(code, language)`, `load_skill(name, item)` (skills mode), `delegate(task)` (when enabled) and `finish(answer)`. Code stays the action language: custom tools are still called from inside `execute_code`, so tools, know-how and the environment are unchanged. Each call gets a `ToolMessage` with its result; `finish` ends the run and leaves a final `<solution>...</solution>` message, so `go()` returns the same shape. Replies that use the tags instead of a call are still accepted (fallback). A reply with neither gets `TOOLS_CORRECTION_TEXT`; `loop_guard` applies as in XML mode. No server-side stop sequences are sent in tools mode.
+  - The protocol is explained in a section appended to the system prompt at call time, after any subclass's `_generate_system_prompt`, and it says it replaces the earlier tag instructions. Skills mode words its catalog for `load_skill` calls.
+  - `tool_choice="required"` (`BIOMNI_TOOL_CHOICE`) forces a call every turn where the server supports it.
+  - `echo_reasoning=True` (`BIOMNI_ECHO_REASONING`, `source="Custom"` only) sends the model's reasoning text back with its earlier function-call turns. Some reasoning models' servers expect that and reject tool turns without it; `sable_eval probe` checks.
+  - The upstream execute node's body moved unchanged into `A1._run_code()`, which both protocols use.
+- **Long outputs to files.** `observation_max_chars=N` (`BIOMNI_OBSERVATION_MAX_CHARS`): an output longer than N characters is written to `observation_dir` (default `<path>/observations`) and the agent sees the first two thirds and last third of N plus the file path. Default keeps upstream's cut at 10,000 characters.
+- **Compaction.** `compact_after_chars=N` (`BIOMNI_COMPACT_AFTER_CHARS`): before a model call, if the history is longer than N characters, every message between the task and the last `compact_keep_turns` turns (default 6) is summarized by the model into one message. A function call is never separated from its results. Recorded in `agent.compactions`. Characters, not tokens, so it works without a tokenizer.
+- **Delegate.** `delegate=True` (`BIOMNI_DELEGATE`, tools protocol only): `delegate(task)` runs the same graph with a fresh history (same environment, tools and skills; not offered again inside the helper) for at most `delegate_max_turns` model calls (default 16) and returns the helper's answer.
+- **Not done:** per-call `thread_id` (the fixed `42` is harmless because each `go()` overwrites the state; changing it would alter what `app.get_state` returns for callers that rely on it). Deep Agents: not used; the hand-built graph needed only two branches.
+- **Accept when:** on the target model, the tools protocol (or tools plus `required`) passes at least as many tasks as the best XML configuration, with fewer malformed turns; compaction and output files cost no tasks.
 
 ### Step 4: traces for self-improvement
-- Structured trace export per run (JSONL): prompt, skills loaded, code cells, outputs (truncated), errors, timings, final answer.
-- A documented format that a scheduled job can read to propose edits to skills and tools.
-- **Accept when:** a run's trace can be replayed into a readable report and diffed against another run.
+
+**Status (2026-12-07): implemented, opt-in.** `trace_dir=DIR` (`BIOMNI_TRACE_DIR`) writes one JSONL file per `go()` / `go_stream()` call; `agent.last_trace_path` names it. Events, one JSON object per line, each with `time` and `event` (and `depth` inside a delegated sub-task):
+
+| event | fields |
+|---|---|
+| `run_start` | `prompt`, `model`, `action_protocol`, `tool_selection`, `executor`, `system_prompt_chars` |
+| `llm_call` | `purpose` (`turn` or `compaction`), `seconds`, `input_messages`, `input_chars`, `output`, `reasoning`, `tool_calls`, `finish_reason`, `input_tokens`, `output_tokens` |
+| `execution` | `code`, `output`, `seconds` |
+| `tool_result` | `name`, `ok`, `seconds`, `output` |
+| `observation_saved`, `compaction`, `delegate_start`, `delegate_end` | what happened |
+| `run_end` | `answer`, `error`, `rejected_replies`, `compactions` |
+
+String fields are cut at 50,000 characters. A scheduled job can read these to find failing patterns (errors per tool, skills never loaded, long runs) and propose edits to skills and tools. `sable_eval run --traces` writes them per task. **Accept when:** a downstream nightly job can consume them; replay into a report is left to that job.
 
 ## 4. Log
 
 | Date | Step | Change | Eval |
 |---|---|---|---|
+| 2026-12-07 | 3 | `action_protocol="tools"` (execute_code, load_skill, delegate, finish; tag fallback; `tool_choice`, `echo_reasoning`), long outputs to files, compaction, delegate; `sable_eval probe` and `matrix` for a one-session comparison on the target endpoint. Fake-model tests only | not measured |
+| 2026-12-07 | 4 | Run traces (`trace_dir`): JSONL per run with model calls, executions, tool results, compactions; `sable_eval run --traces` | implemented, opt-in |
 | 2026-12-07 | 3a | Work on Inkling 2 Mini paused (run-to-run variance of about one task; quirks may not transfer). Logprobs check not run. Next measurement on other OpenAI-compatible endpoints, following the new step-by-step section in `sable_eval/README.md` | paused |
 | 2026-12-07 | 3a | `sable_eval run --logprobs`: rejected replies record the raw generated tokens (`raw_head`, `raw_tail`, `raw_has_execute`), to check whether the server drops `<execute>` blocks (guards5 runaway replies repeat one sentence with nothing between copies while the reasoning says it is writing the tag) | pending run |
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |

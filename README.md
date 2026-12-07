@@ -23,8 +23,9 @@ The work happens in steps, each with its own commits and acceptance checks. See 
 - [x] Step 0: baseline evaluation harness ([sable_eval](sable_eval/README.md)); baseline run pending
 - [x] Step 1: skills and progressive disclosure (`tool_selection="skills"`, off by default; prompt 84% smaller)
 - [x] Step 2: executor isolation (`executor="kernel"`, off by default)
-- [ ] Step 3: loop modernization (tool-calling mode, compaction, sub-agents)
-- [ ] Step 4: trace export for self-improvement loops
+- [x] Step 3a: loop guards (`loop_guard`, `max_output_tokens`, off by default)
+- [x] Step 3: loop modernization (`action_protocol="tools"`, long outputs to files, compaction, `delegate`; all off by default; real-model measurement pending)
+- [x] Step 4: JSONL run traces for self-improvement loops (`trace_dir`, off by default)
 
 ## Porting an existing A1 subclass
 

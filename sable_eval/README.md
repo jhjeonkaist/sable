@@ -36,6 +36,13 @@ Useful options:
 | `--chat-compat` | Strict chat servers (llama.cpp `llama-server`): observations as user messages, client-side stops |
 | `--loop-guard` | Step 3a loop guards: record tag-less replies (with the model's reasoning); shorten runaway ones and stop after consecutive runaway replies |
 | `--logprobs` | Ask the server for per-token logprobs; rejected replies then record the raw generated tokens |
+| `--action-protocol tools` | Step 3: native function calls (`execute_code`, `load_skill`, `finish`) instead of tags |
+| `--tool-choice required` | With the tools protocol: force a function call every turn |
+| `--echo-reasoning` | Send the model's reasoning back with its earlier function-call turns (some reasoning-model servers need it) |
+| `--observation-max-chars N` | Step 3: save outputs longer than N characters to a file and show a preview |
+| `--compact-after-chars N` | Step 3: summarize older turns once the history passes N characters |
+| `--delegate` | Step 3: offer `delegate(task)` (tools protocol) |
+| `--traces` | Step 4: one JSONL trace per task in its work directory |
 | `--max-output-tokens N` | Per-call output cap (provider default is usually 8,192) |
 | `--no-tool-retriever` | Turn off A1's LLM-based resource retrieval. Match what you run in production. |
 | `--category sql,tool` / `--tasks t04_sql_count,...` | Run a subset |
@@ -44,11 +51,11 @@ Useful options:
 | `--jobs 4` | Tasks in parallel (each in its own process) |
 | `--workdir DIR` | Keep per-task working directories and logs (`DIR/<task>.log`) |
 
-Per-task results record: pass/fail and why, the answer, LLM calls, input/output tokens (when the provider reports usage), peak prompt size in characters, execute turns, malformed turns (responses A1 had to send back for missing tags), rejected replies with samples (with `--loop-guard`), calls that hit the output cap, and wall time.
+Per-task results record: pass/fail and why, the answer, LLM calls, input/output tokens (when the provider reports usage), peak prompt size in characters, execute turns, malformed turns (responses A1 had to send back for missing tags), rejected replies with samples (with `--loop-guard`), calls that hit the output cap, function calls, compactions, and wall time.
 
 ## Running on your own endpoint, step by step
 
-A checklist for the first run against a model you serve yourself (any OpenAI-compatible `/v1/chat/completions`). It needs no internet beyond the endpoint and the package index, and no data lake.
+A checklist for one session against a model you serve yourself (any OpenAI-compatible `/v1/chat/completions`). It needs no internet beyond the endpoint and the package index, and no data lake. The matrix below takes roughly one to three hours of unattended running, depending on the model's speed; everything after step 3 can run while you do other work.
 
 **1. Install** (Python 3.11 or newer; a few hundred MB):
 
@@ -57,45 +64,62 @@ git clone https://github.com/jhjeonkaist/sable && cd sable
 python3 -m venv .venv && . .venv/bin/activate
 pip install --no-cache-dir -e ".[kernel]" langgraph langchain-openai pandas tqdm pytest
 # behind a package mirror: add --index-url <mirror> (and --trusted-host if needed)
+# behind a TLS-inspecting proxy: export SSL_CERT_FILE=<CA bundle> (and REQUESTS_CA_BUNDLE)
 pytest tests/test_sable_eval.py -q        # no key or network needed; checks the install
 ```
 
-**2. Check the endpoint** and the exact model name it serves:
+**2. Probe the endpoint** (about a minute):
 
 ```bash
 export MY_LLM_KEY=...                     # the key stays in the environment
-curl -s -H "Authorization: Bearer $MY_LLM_KEY" https://gateway.example/v1/models
+python -m sable_eval probe --llm <served-model-name> --base-url https://gateway.example/v1 --api-key-env MY_LLM_KEY --out results/probe.json
 ```
 
-**3. One task first:**
+It lists the served models (use the exact name), sends one plain request, and checks what the agent depends on: consecutive assistant messages, server-side stop sequences, function calls, a function-result round trip, reasoning text sent back, and `tool_choice=required`. The last lines say which flags to add to every run (`--chat-compat`, `--echo-reasoning`) and whether the tools protocol and `required` are usable.
+
+**3. One task first** (a few minutes), with the flags from the probe:
 
 ```bash
-python -m sable_eval run --llm <served-model-name> --base-url https://gateway.example/v1 --api-key-env MY_LLM_KEY \
-  --tasks t01_primes --loop-guard --workdir runs/smoke --out results/smoke.json
+COMMON="--llm <served-model-name> --base-url https://gateway.example/v1 --api-key-env MY_LLM_KEY --max-llm-calls 12 --timeout 1800 --loop-guard"
+python -m sable_eval run $COMMON --tasks t01_primes --workdir runs/smoke --out results/smoke.json
+python -m sable_eval run $COMMON --tasks t01_primes --action-protocol tools --workdir runs/smoke-tools --out results/smoke-tools.json
 ```
 
-If it fails with an HTTP 400 about message roles or alternation, or returns empty content, add `--chat-compat` to every run below. If the model is slow, raise `--timeout`.
+Both should pass. If a run fails with an HTTP error, read `runs/smoke*/t01_primes.log`.
 
-**4. The core comparison** (9 tasks, both tool-selection modes, same settings):
+**4. The matrix** (unattended; one report per configuration, then a summary):
 
 ```bash
 CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
-COMMON="--llm <served-model-name> --base-url https://gateway.example/v1 --api-key-env MY_LLM_KEY --tasks $CORE --max-llm-calls 12 --timeout 1800 --loop-guard"
-python -m sable_eval run $COMMON --tool-selection legacy --label legacy --workdir runs/legacy --out results/legacy.json
-python -m sable_eval run $COMMON --tool-selection skills --label skills --workdir runs/skills --out results/skills.json
-python -m sable_eval compare results/legacy.json results/skills.json
+python -m sable_eval matrix $COMMON --tasks $CORE --jobs 3 --traces \
+  --configs legacy,skills,legacy-tools,skills-tools,skills-tools-required,skills-tools-full \
+  --out-dir results/matrix --resume
 ```
 
-Add `--jobs 3` if the endpoint serves requests in parallel. Keep `--no-tool-retriever` off unless production runs without the retriever. With time to spare, run all 20 tasks (drop `--tasks`) and the kernel executor (`--executor kernel`).
+- Drop `--tasks $CORE` to run all 20 tasks if time allows; add `skills-kernel` or `skills-tools-kernel` to check the kernel executor.
+- Leave out `skills-tools-required` if the probe said `required` is not supported.
+- `--jobs 3` runs three tasks at a time; use 1 if the endpoint serves one request at a time.
+- `--resume` skips configurations that already have a report, so you can stop and start again.
 
-**5. What to look at:**
+Presets (`sable_eval/matrix.py`):
 
-- Pass count per mode and per category; for each failure, `error` (`budget`, timeout, exception) or the wrong `answer`.
-- Malformed turns and `rejected_replies` per task. Most tasks should have none; one or more per task means the tag protocol is a problem for this model.
-- Mean seconds, LLM calls and input tokens per task in each mode.
-- Any HTTP errors in `runs/*/<task>.log`.
+| Preset | Configuration |
+|---|---|
+| `legacy` | upstream A1: all tools and know-how in the prompt, XML tags |
+| `skills` | Step 1: skill catalog, `load_skill` |
+| `legacy-tools`, `skills-tools` | Step 3: native function calls instead of tags |
+| `skills-tools-required` | as above, a function call forced every turn |
+| `skills-tools-full` | as `skills-tools`, plus long outputs to files (8,000 chars), compaction (60,000 chars) and `delegate` |
+| `skills-kernel`, `skills-tools-kernel` | Step 2: code runs in a separate kernel |
 
-Fixtures and tasks are synthetic, so results and logs hold no real data; they do name the endpoint and the model.
+**5. What to look at** (`results/matrix/summary.md`):
+
+- Pass count per configuration and per category. Each failed cell gives the reason class (`budget`, `timeout`, an exception, or `wrong` for a wrong answer) and the LLM calls used.
+- `malformed` and `rejected` per task: replies the agent had to send back. Near zero means the protocol suits the model.
+- Mean seconds, calls and tokens per task.
+- For a failure, `runs/.../<task>.log` and, with `--traces`, the JSONL trace under the task's work directory.
+
+`summary.md` contains no endpoint, model or key, and the tasks are synthetic, so it can be shared as is. Reports and logs name the endpoint and model.
 
 ## Compare
 
