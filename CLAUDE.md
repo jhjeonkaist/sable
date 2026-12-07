@@ -70,22 +70,26 @@ Also added: `chat_compat=True` / `BIOMNI_CHAT_COMPAT=1` / `--chat-compat` for st
 
 **First real-model comparison (2026-12-06/07, Inkling 2 Mini, `--chat-compat`, low reasoning effort, retriever on):** skills 20/20, legacy 16/20, kernel check 3/3. Skills is faster (136 s vs 211 s per task) but uses about twice the input tokens. Runaway generation to the 8,192-token cap caused 3 of 4 failures and 80% of generation time. Results, failure analysis and a proposed Step 3 order: `docs/sable/evals/2026-12-06-inkling-2-mini.md`. Step 3 waits for the user's decision.
 
-## Next job: find where the "invisible" tokens of empty replies go
+## Next job: measure the empty-reply correction
 
-Read `docs/sable/evals/2026-12-07-inkling-2-mini-guards2.md` first. Open point from that run: some rejected replies report 200+ output tokens but show under 250 reasoning characters and no content. Leading hypothesis: the model answered with a **native tool call** (Inkling's chat template supports tool calls; llama-server started with `--jinja` can parse them into `tool_calls`, which A1's text protocol ignores, so content looks empty). Rejected-reply records now include `tool_calls` (name and the first 200 chars of the arguments, `invalid: True` for unparsed ones), and eval results add `rejected_with_tool_calls` per task.
+Read `docs/sable/evals/2026-12-07-inkling-2-mini-guards3.md` first. What the three guard runs show: the only skills failures are budget failures on the know-how tasks (t12, t13), and in those runs about half of the 13 calls were rejected replies (guard3: 16 rejected in the log, only 8 stored, because a budget error used to drop the stats). Most rejected replies are **empty content after a one-line plan in the reasoning**. So malformed turns do cost tasks, through the call budget.
 
-1. **Server.** This check needs the 8090 test server. Use it only if the user has told you to keep it up; otherwise ask (rule 5). Do not restart or reconfigure it. Note its launch flags (`ps -o args= -p <pid>`), especially `--jinja` and any `--reasoning-*` flags, in the record.
-2. **Rerun skills only** (same settings as guards2, about 25 minutes):
+Two changes since guard3:
+- With `loop_guard`, an **empty** reply now gets `EMPTY_CORRECTION_TEXT` (names the missing step and asks for one `<execute>` block) instead of the generic correction. Prose replies without a tag still get the old text.
+- Turn and rejected-reply stats are now kept for **failed** runs too (budget errors included). New per-task field `rejected_empty`; up to 8 samples.
+
+1. **Server.** Needs the 8090 test server. Use it only if the user has told you to keep it up; otherwise ask (rule 5). Do not restart or reconfigure it.
+2. **Run skills core** (same settings as guard3):
    ```bash
    export LOCAL_KEY=none
    CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
    COMMON="--llm local --base-url http://localhost:8090/v1 --api-key-env LOCAL_KEY --chat-compat --timeout 3600 --max-llm-calls 12 --jobs 1 --tasks $CORE --loop-guard --max-output-tokens 2048"
-   python -m sable_eval run $COMMON --tool-selection skills --label skills-guard3 --workdir ~/sable_runs/skills-guard3 --out results/skills-guard3.json
+   python -m sable_eval run $COMMON --tool-selection skills --label skills-guard4 --workdir ~/sable_runs/skills-guard4 --out results/skills-guard4.json
    ```
-3. **Answer:** of the rejected replies with 200+ output tokens and almost no visible text, how many carry `tool_calls` or `finish_reason == "tool_calls"`? Quote two samples (tool name and arguments).
-   - Mostly **tool calls**: the model wants to call tools natively. That is direct evidence for `action_protocol="tools"`; record it and stop (the cloud session implements it).
-   - **Not tool calls**: send one raw request with `curl` to `/v1/chat/completions` (a short system prompt asking for `<execute>` tags plus one task question, `"max_tokens": 2048`, no stop) and save the full JSON to the record: compare `usage.completion_tokens` with the lengths of `content` and `reasoning_content`. If tokens are still missing, the server drops them (template or parser); note the build (`llama-server --version`).
-4. **Record** in `docs/sable/evals/2026-MM-DD-inkling-2-mini-guards3.md` plus the JSON report; MIGRATION.md §4 line; commit and push. Then ask the user before stopping the 8090 server.
+3. **Answer:** after an empty reply, how often is the **next** reply valid (has a tag)? Compare with guard2/guard3, where empty replies came in streaks of up to three (count streaks from the logs). Report total rejected, `rejected_empty`, calls per task, and pass count.
+   - Streaks shrink and t12/t13 pass within budget: keep the new text; Step 3a is then ready to be recorded as measured (no regression vs the unguarded skills run).
+   - No change: the XML protocol itself is the problem for this model; record it and stop. The cloud session then starts `action_protocol="tools"`.
+4. **Record** in `docs/sable/evals/2026-MM-DD-inkling-2-mini-guards4.md` plus the JSON report; MIGRATION.md §4 line; commit and push. Then ask the user before stopping the 8090 server.
 
 ## What the numbers decide
 

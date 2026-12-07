@@ -5,7 +5,7 @@ from typing import Any
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
-from biomni.agent.a1 import CORRECTION_TEXT, REJECTED_STUB, REJECTED_STUB_RUNAWAY
+from biomni.agent.a1 import CORRECTION_TEXT, EMPTY_CORRECTION_TEXT, REJECTED_STUB, REJECTED_STUB_RUNAWAY
 
 KW = dict(llm="fake", source="Custom", base_url="http://127.0.0.1:9/v1", api_key="x",
           use_tool_retriever=False, expected_data_lake_files=[])
@@ -180,3 +180,11 @@ def test_rejected_record_includes_native_tool_calls(tmp_path):
     agent.go("q")
     r = agent.rejected_replies[0]
     assert r["chars"] == 0 and r["tool_calls"] == [{"name": "lookup_spec", "args": "{'protocol': 'P-A'}"}]
+
+
+def test_empty_reply_gets_the_empty_correction(tmp_path):
+    agent = make(tmp_path, ["", "plain prose", "<solution>ok</solution>"], loop_guard=True)
+    _, final = agent.go("q")
+    assert "ok" in final
+    corrections = [m.content for m in history(agent) if isinstance(m, HumanMessage) and m.content in (CORRECTION_TEXT, EMPTY_CORRECTION_TEXT)]
+    assert corrections == [EMPTY_CORRECTION_TEXT, CORRECTION_TEXT]

@@ -108,6 +108,21 @@ def _turn_stats(messages) -> dict:
     return {"messages": len(messages), "execute_turns": executes, "malformed_turns": malformed}
 
 
+def _rejected_stats(agent) -> dict:
+    rejected = list(getattr(agent, "rejected_replies", []) or [])
+    return {
+        "rejected_replies": len(rejected),
+        "rejected_samples": [
+            {k: (v[-300:] if k == "reasoning_tail" else v[:200]) if isinstance(v, str) else v for k, v in r.items()}
+            for r in rejected[:8]
+        ],
+        "rejected_empty": sum(1 for r in rejected if not r.get("chars")),
+        "rejected_reasoning_has_tag": sum(1 for r in rejected if r.get("reasoning_has_tag")),
+        "rejected_runaway": sum(1 for r in rejected if r.get("runaway")),
+        "rejected_with_tool_calls": sum(1 for r in rejected if r.get("tool_calls")),
+    }
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True)
@@ -166,16 +181,6 @@ def main(argv=None):
             con.close()
         passed, detail = check(answer, workdir)
         result.update(passed=bool(passed), detail=detail)
-        result.update(_turn_stats(_agent_messages(agent)))
-        rejected = list(getattr(agent, "rejected_replies", []) or [])
-        result["rejected_replies"] = len(rejected)
-        result["rejected_samples"] = [
-            {k: (v[-300:] if k == "reasoning_tail" else v[:200]) if isinstance(v, str) else v for k, v in r.items()}
-            for r in rejected[:5]
-        ]
-        result["rejected_reasoning_has_tag"] = sum(1 for r in rejected if r.get("reasoning_has_tag"))
-        result["rejected_runaway"] = sum(1 for r in rejected if r.get("runaway"))
-        result["rejected_with_tool_calls"] = sum(1 for r in rejected if r.get("tool_calls"))
     except BudgetExceeded as e:
         result["error"] = f"budget: {e}"
     except Exception as e:  # noqa: BLE001 - every failure is a result
@@ -184,6 +189,15 @@ def main(argv=None):
         else:
             result["error"] = f"{type(e).__name__}: {e}"
             result["traceback"] = traceback.format_exc()[-4000:]
+
+    # Turn and rejected-reply stats also for failed runs: a budget failure is exactly
+    # where wasted turns matter.
+    if "agent" in locals():
+        try:
+            result.update(_rejected_stats(agent))
+            result.update(_turn_stats(_agent_messages(agent)))
+        except Exception:  # noqa: BLE001 - stats are best effort
+            pass
 
     result.update(
         llm_calls=meter.calls,

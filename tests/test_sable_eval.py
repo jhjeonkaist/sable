@@ -162,6 +162,14 @@ def test_llm_call_budget_stops_runaway(tmp_path):
     assert not r["passed"] and r["error"].startswith("budget"), r
 
 
+def test_budget_failure_keeps_rejected_reply_stats(tmp_path):
+    script = {"t01_primes": ["", "", "", "", "<solution>76127</solution>"]}
+    report = _run_cli(tmp_path, script, "--max-llm-calls", "3", "--loop-guard")
+    r = report["results"][0]
+    assert r["error"].startswith("budget"), r
+    assert r["rejected_replies"] == 3 and r["rejected_empty"] == 3, r
+
+
 def test_every_task_is_solvable_with_kernel_executor(tmp_path, db):
     report = _run_cli(tmp_path, _oracle_script(db), "--executor", "kernel")
     failed = {r["task"]: r.get("error") or r.get("detail") for r in report["results"] if not r["passed"]}

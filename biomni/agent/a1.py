@@ -55,6 +55,14 @@ CORRECTION_TEXT = (
     "Each response must include thinking process followed by either <execute> or <solution> tag. "
     "But there are no tags in the current response. Please follow the instruction, fix and regenerate the response again."
 )
+# An empty reply usually follows a one-line plan in the reasoning ("Need to call X and query Y.").
+# The generic correction talks about "the current response", which had nothing in it; this one
+# names the missing step instead.
+EMPTY_CORRECTION_TEXT = (
+    "Your last reply was empty: you planned the next step but did not write it. Write it now: "
+    "one <execute>...</execute> block with the Python code for that step (for example a call to a "
+    "tool function or a database query), or <solution>...</solution> if you already have the final answer."
+)
 REJECTED_STUB = "[Previous reply discarded: it had no valid <execute> or <solution> tag.]"
 REJECTED_STUB_RUNAWAY = "[Previous reply discarded: it ran on without a valid <execute> or <solution> tag.]"
 REJECTED_PREVIEW_CHARS = 300
@@ -2249,7 +2257,8 @@ Each library is listed with its description to help you understand its functiona
             )
             state["next_step"] = "end"
         else:
-            state["messages"].append(HumanMessage(content=CORRECTION_TEXT))
+            text = EMPTY_CORRECTION_TEXT if not msg.strip() else CORRECTION_TEXT
+            state["messages"].append(HumanMessage(content=text))
             state["next_step"] = "generate"
 
     # ---- executor (sable Step 2) ------------------------------------------------------
