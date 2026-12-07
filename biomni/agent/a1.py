@@ -2206,7 +2206,8 @@ Each library is listed with its description to help you understand its functiona
             print(f"Stopping after {streak} consecutive replies without a valid tag")
             state["messages"].append(
                 AIMessage(
-                    content=f"Execution terminated after {streak} consecutive replies without a valid "
+                    # No digits here: the eval's answer extraction would read them as the answer.
+                    content="Execution terminated after repeated replies without a valid "
                     "<execute> or <solution> tag."
                 )
             )

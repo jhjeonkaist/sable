@@ -64,7 +64,8 @@ def test_guard_stops_after_consecutive_malformed(tmp_path):
     agent = make(tmp_path, [RUNAWAY] * 5 + ["<solution>late</solution>"], loop_guard=True, max_consecutive_malformed=3)
     _, final = agent.go("q")
     assert len(CALLS) == 3
-    assert "terminated after 3 consecutive" in final
+    assert "terminated after repeated replies" in final
+    assert not any(c.isdigit() for c in final)
     assert len(agent.rejected_replies) == 3
 
 
