@@ -186,3 +186,19 @@ def test_rejected_record_includes_native_tool_calls(tmp_path):
     r = agent.rejected_replies[0]
     assert r["chars"] == 0 and r["tool_calls"] == [{"name": "lookup_spec", "args": "{'protocol': 'P-A'}"}]
 
+
+
+def test_rejected_record_includes_raw_tokens_from_logprobs(tmp_path):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from biomni.agent import A1
+
+    lp = {"content": [{"token": t, "logprob": -0.1} for t in ["Plan.", "<execute>", "x=1", "</execute>"]]}
+    agent = A1(path=str(tmp_path), loop_guard=True, **KW)
+    agent.llm = GenericFakeChatModel(messages=iter([
+        AIMessage(content="Plan.", response_metadata={"finish_reason": "stop", "logprobs": lp}),
+        AIMessage(content="<solution>ok</solution>"),
+    ]))
+    agent.go("q")
+    r = agent.rejected_replies[0]
+    assert r["raw_token_count"] == 4 and r["raw_has_execute"] and r["raw_tail"].endswith("</execute>")

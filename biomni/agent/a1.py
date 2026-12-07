@@ -48,6 +48,22 @@ if os.path.exists(".env"):
     print("Loaded environment variables from .env")
 
 
+def _raw_token_record(meta: dict) -> dict:
+    lp = (meta or {}).get("logprobs") or {}
+    items = lp.get("content") if isinstance(lp, dict) else None
+    if not items:
+        return {}
+    tokens = [str(i.get("token", "")) if isinstance(i, dict) else str(getattr(i, "token", "")) for i in items]
+    raw = "".join(tokens)
+    return {
+        "raw_token_count": len(tokens),
+        "raw_chars": len(raw),
+        "raw_head": raw[:600],
+        "raw_tail": raw[-600:],
+        "raw_has_execute": "<execute>" in raw,
+    }
+
+
 COMPAT_STOP_TAGS = ("</execute>", "</solution>")
 
 # Loop guards (sable Step 3a)
@@ -2200,6 +2216,10 @@ Each library is listed with its description to help you understand its functiona
             "reasoning_chars": len(reasoning),
             "reasoning_tail": reasoning[-REJECTED_PREVIEW_CHARS:],
             "reasoning_has_tag": bool(TAG_BLOCK_RE.search(reasoning)),
+            # With logprobs on (sable_eval --logprobs), the server lists every generated token.
+            # Joined, they show text the server left out of content and reasoning, such as
+            # special tokens or a block its parser removed.
+            **_raw_token_record(meta),
             # A model with native tool calling may answer with a tool call instead of text;
             # OpenAI-compatible servers put it in tool_calls, which A1's text protocol ignores.
             "tool_calls": [

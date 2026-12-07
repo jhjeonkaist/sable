@@ -101,6 +101,7 @@ def cmd_run(args):
         "use_tool_retriever": not args.no_tool_retriever,
         "max_llm_calls": args.max_llm_calls,
         "tasks_module": args.tasks_module,
+        "logprobs": args.logprobs,
     }
     tmp = Path(args.workdir or tempfile.mkdtemp(prefix="sable_eval_"))
     tmp.mkdir(parents=True, exist_ok=True)
@@ -174,6 +175,9 @@ def main(argv=None):
     r.add_argument("--chat-compat", action="store_true", help="strict chat-API mode for llama-server and similar (observations as user messages, client-side stops)")
     r.add_argument("--loop-guard", action="store_true", help="shorten and record replies without a valid tag; stop after consecutive ones")
     r.add_argument("--max-output-tokens", type=int, help="per-call output cap (default: provider default, usually 8192)")
+    r.add_argument("--logprobs", action="store_true",
+                   help="ask an OpenAI-compatible server for per-token logprobs; rejected replies then record the raw "
+                        "generated tokens, including any the server leaves out of content and reasoning")
     r.add_argument("--no-tool-retriever", action="store_true", help="disable A1's LLM-based resource retrieval")
     r.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
     r.add_argument("--tasks", help="comma-separated task ids")

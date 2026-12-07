@@ -113,13 +113,15 @@ def _rejected_stats(agent) -> dict:
     return {
         "rejected_replies": len(rejected),
         "rejected_samples": [
-            {k: (v[-300:] if k == "reasoning_tail" else v[:200]) if isinstance(v, str) else v for k, v in r.items()}
+            {k: (v if k in ("raw_head", "raw_tail") else v[-300:] if k == "reasoning_tail" else v[:200])
+             if isinstance(v, str) else v for k, v in r.items()}
             for r in rejected[:8]
         ],
         "rejected_empty": sum(1 for r in rejected if not r.get("chars")),
         "rejected_reasoning_has_tag": sum(1 for r in rejected if r.get("reasoning_has_tag")),
         "rejected_runaway": sum(1 for r in rejected if r.get("runaway")),
         "rejected_with_tool_calls": sum(1 for r in rejected if r.get("tool_calls")),
+        "rejected_raw_has_execute": sum(1 for r in rejected if r.get("raw_has_execute")),
     }
 
 
@@ -161,6 +163,8 @@ def main(argv=None):
             script = json.loads(Path(fake).read_text())[task.id]
             agent.llm = FakeListChatModel(responses=script)
 
+        if cfg.get("logprobs") and "logprobs" in getattr(type(agent.llm), "model_fields", {}):
+            agent.llm = agent.llm.model_copy(update={"logprobs": True})
         agent.llm.callbacks = [meter]
 
         for tool in task.tools:

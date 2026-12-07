@@ -58,7 +58,7 @@ Disk space may be limited. Install with `pip install --no-cache-dir ...` and don
 | 0 Eval harness | Done | `python -m sable_eval` |
 | 1 Skills, progressive disclosure | Done, default off. System prompt 181,562 → 29,241 chars. | `tool_selection="skills"` / `BIOMNI_TOOL_SELECTION=skills` |
 | 2 Executor isolation | Done, default off. Per-agent kernel, real timeouts, credential scrubbing. | `executor="kernel"` / `BIOMNI_EXECUTOR=kernel` |
-| 3a Loop guards | Done, default off. Output cap, rejected-reply stubs and records (with reasoning text), stop only after consecutive runaway replies. First measurement cost two tasks; rule revised, rerun pending. | `loop_guard=True`, `max_output_tokens=N` / `BIOMNI_LOOP_GUARD`, `BIOMNI_MAX_OUTPUT_TOKENS` / `--loop-guard`, `--max-output-tokens` |
+| 3a Loop guards | Measured, default off. Output cap, runaway-only stubs, rejected-reply records (reasoning, tool calls, raw tokens with `--logprobs`), stop only after consecutive runaway replies. On Inkling 2 Mini: no gain and no loss vs unguarded (8/9 vs 8–9/9); the cap fired 3 times, on degenerate repetition loops. | `loop_guard=True`, `max_output_tokens=N` / `BIOMNI_LOOP_GUARD`, `BIOMNI_MAX_OUTPUT_TOKENS` / `--loop-guard`, `--max-output-tokens` |
 | 3 Loop modernization (rest) | Next after 3a is measured: `action_protocol="tools"`. Then maybe a smaller skills catalog. Compaction and `delegate` deferred. | — |
 | 4 Traces for self-improvement | Not started. | — |
 
@@ -70,25 +70,25 @@ Also added: `chat_compat=True` / `BIOMNI_CHAT_COMPAT=1` / `--chat-compat` for st
 
 **First real-model comparison (2026-12-06/07, Inkling 2 Mini, `--chat-compat`, low reasoning effort, retriever on):** skills 20/20, legacy 16/20, kernel check 3/3. Skills is faster (136 s vs 211 s per task) but uses about twice the input tokens. Runaway generation to the 8,192-token cap caused 3 of 4 failures and 80% of generation time. Results, failure analysis and a proposed Step 3 order: `docs/sable/evals/2026-12-06-inkling-2-mini.md`. Step 3 waits for the user's decision.
 
-## Next job: rerun the guard with runaway-only stubs
+## Next job: check whether the server hides `<execute>` blocks
 
-Read `docs/sable/evals/2026-12-07-inkling-2-mini-guards4.md` first. Comparison of the skills core runs: unguarded 9/9 with 11 malformed turns and no budget failure; every guarded run had a similar number of tag-less replies but lost tasks to long streaks of empty replies (guards4: up to 10). The one thing all guarded runs changed for short and empty replies was the history: the reply was **replaced by a stub** (and in guards4 the correction text changed too). The model may be imitating its own "discarded" turns.
+Read `docs/sable/evals/2026-12-07-inkling-2-mini-guards5.md` first. The three runaway replies in guards5 are degenerate loops: the visible content is one sentence repeated with nothing between the copies ("I'll load the custom tools skill first to learn how to resolve the alias.I'll load the custom tools skill first..."), and the reasoning repeats "Need actual execute tag now." / "I keep failing. Let me write the execute tag now." The model believes it is writing tags that never reach the content. Together with the earlier empty replies that report hundreds of output tokens, this suggests something between the model and `content` drops text: special tokens the server does not render, or a parser in `--jinja` mode (reasoning or tool-call extraction) that removes blocks.
 
-Change since guards4: the guard now stubs **only runaway replies**. Short and empty replies stay in the history unchanged and get the upstream correction, so the guard behaves exactly like an unguarded run unless a reply runs away. The targeted empty-reply correction is removed. Records and stats are unchanged (still kept on budget failures).
+New: `sable_eval run --logprobs` asks the server for per-token logprobs. Each rejected reply then records the raw generated tokens joined (`raw_head`, `raw_tail`, `raw_token_count`, `raw_chars`, `raw_has_execute`), and results add `rejected_raw_has_execute` per task. If llama-server lists reasoning tokens in logprobs too, `raw_*` covers the whole generation.
 
-1. **Server.** The 8090 test server is down. Ask the user before starting it (rule 5; command in the guards record).
-2. **Run skills core** (same settings as before):
+1. **Server.** The 8090 test server is down. Ask the user before starting it (rule 5). Same flags as before; do not change them for this run.
+2. **Run skills core with logprobs** (same settings as guards5 plus `--logprobs`):
    ```bash
    export LOCAL_KEY=none
    CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
-   COMMON="--llm local --base-url http://localhost:8090/v1 --api-key-env LOCAL_KEY --chat-compat --timeout 3600 --max-llm-calls 12 --jobs 1 --tasks $CORE --loop-guard --max-output-tokens 2048"
-   python -m sable_eval run $COMMON --tool-selection skills --label skills-guard5 --workdir ~/sable_runs/skills-guard5 --out results/skills-guard5.json
+   COMMON="--llm local --base-url http://localhost:8090/v1 --api-key-env LOCAL_KEY --chat-compat --timeout 3600 --max-llm-calls 12 --jobs 1 --tasks $CORE --loop-guard --max-output-tokens 2048 --logprobs"
+   python -m sable_eval run $COMMON --tool-selection skills --label skills-logprobs --workdir ~/sable_runs/skills-logprobs --out results/skills-logprobs.json
    ```
-   If time allows, run the same command **without** `--loop-guard --max-output-tokens 2048` as `skills-noguard2`, to see run-to-run variance of the unguarded baseline.
-3. **Answer:** pass count, rejected and `rejected_empty` totals, longest streak of empty replies, calls per task. Compare with the unguarded run (9/9) and guards2 to guards4.
-   - About as good as unguarded: the stub was the cause. Record Step 3a as measured and done (default off; its benefit is the runaway cap, which this model never triggered).
-   - Still streaks and budget failures: the streaks are the model's, not the guard's. Record it; the cloud session starts `action_protocol="tools"`.
-4. **Record** in `docs/sable/evals/2026-MM-DD-inkling-2-mini-guards5.md` plus the JSON report(s); MIGRATION.md §4 line; commit and push. Ask the user before stopping the server.
+   First check with one `curl` that the server returns `choices[0].logprobs.content` for `"logprobs": true`; if it does not, record that and stop.
+3. **Answer:** for rejected replies, compare `raw_token_count` with `output_tokens`, and `raw_chars` with content plus reasoning characters. Quote `raw_tail` of two empty replies and one runaway reply. Is `<execute>` in the raw tokens (`raw_has_execute`)?
+   - **Yes, often:** the server drops the blocks. Record which tokens surround them (special tokens such as `<|...|>`, a tool-call marker, a think marker). Stop; the cloud session decides between a client-side fix and a server flag (for example `--reasoning-format none`, which needs the user's approval because it changes the server).
+   - **No:** the model really does not write the tag; the text is what it is. Record it; Step 3a stays closed, and the next work moves off this model (see the guards5 record).
+4. **Record** in `docs/sable/evals/2026-MM-DD-inkling-2-mini-logprobs.md` plus the JSON report; MIGRATION.md §4 line; commit and push. Ask the user before stopping the server.
 
 ## What the numbers decide
 
