@@ -1,0 +1,195 @@
+{
+  "meta": {
+    "agent": "biomni.agent:A1",
+    "agent_kwargs": {
+      "tool_selection": "legacy",
+      "chat_compat": true,
+      "loop_guard": true,
+      "max_output_tokens": 2048
+    },
+    "llm": "local",
+    "source": "Custom",
+    "base_url": "http://localhost:8090/v1",
+    "api_key_env": "LOCAL_KEY",
+    "use_tool_retriever": true,
+    "max_llm_calls": 12,
+    "tasks_module": null,
+    "tasks": [
+      "t07_maint_diff",
+      "t09_operator_fails",
+      "t11_alias_tool",
+      "t18_missing_metric"
+    ],
+    "started": "2026-12-07 09:53:08",
+    "label": "legacy-guard-fails"
+  },
+  "summary": {
+    "overall": {
+      "n": 4,
+      "passed": 4,
+      "pass_rate": 1.0,
+      "mean_llm_calls": 7.0,
+      "mean_input_tokens": 24822.0,
+      "mean_output_tokens": 971.5,
+      "mean_peak_input_chars": 50546.75,
+      "mean_execute_turns": 5.75,
+      "mean_malformed_turns": 0.75,
+      "mean_rejected_replies": 0.75,
+      "mean_capped_calls": 0.0,
+      "mean_seconds": 204.23
+    },
+    "by_category": {
+      "robust": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 6.0,
+        "mean_input_tokens": 22029.0,
+        "mean_output_tokens": 807.0,
+        "mean_peak_input_chars": 50470.0,
+        "mean_execute_turns": 4.0,
+        "mean_malformed_turns": 0.0,
+        "mean_rejected_replies": 0.0,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 193.36
+      },
+      "sql": {
+        "n": 2,
+        "passed": 2,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 7.5,
+        "mean_input_tokens": 26509.5,
+        "mean_output_tokens": 1092.0,
+        "mean_peak_input_chars": 50560.0,
+        "mean_execute_turns": 6.5,
+        "mean_malformed_turns": 1.0,
+        "mean_rejected_replies": 1.0,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 211.64
+      },
+      "tool": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 7.0,
+        "mean_input_tokens": 24240.0,
+        "mean_output_tokens": 895.0,
+        "mean_peak_input_chars": 50597.0,
+        "mean_execute_turns": 6.0,
+        "mean_malformed_turns": 1.0,
+        "mean_rejected_replies": 1.0,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 200.27
+      }
+    }
+  },
+  "results": [
+    {
+      "task": "t07_maint_diff",
+      "category": "sql",
+      "passed": true,
+      "error": null,
+      "answer": "0.043",
+      "detail": "expected 0.043\u00b10.0015, found [0.043]",
+      "messages": 16,
+      "execute_turns": 9,
+      "malformed_turns": 2,
+      "rejected_replies": 2,
+      "rejected_samples": [
+        {
+          "chars": 39,
+          "preview": "I'll inspect the database schema first.",
+          "finish_reason": "stop",
+          "output_tokens": 126,
+          "reasoning_tokens": null
+        },
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 133,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 9,
+      "input_tokens": 31269,
+      "output_tokens": 1382,
+      "input_chars": 114012,
+      "peak_input_chars": 50641,
+      "capped_calls": 0,
+      "seconds": 234.48,
+      "log": "~/sable_runs/legacy-guard-fails/t07_maint_diff.log"
+    },
+    {
+      "task": "t09_operator_fails",
+      "category": "sql",
+      "passed": true,
+      "error": null,
+      "answer": "op3",
+      "detail": "all tokens present",
+      "messages": 10,
+      "execute_turns": 4,
+      "malformed_turns": 0,
+      "rejected_replies": 0,
+      "rejected_samples": [],
+      "llm_calls": 6,
+      "input_tokens": 21750,
+      "output_tokens": 802,
+      "input_chars": 84933,
+      "peak_input_chars": 50479,
+      "capped_calls": 0,
+      "seconds": 188.8,
+      "log": "~/sable_runs/legacy-guard-fails/t09_operator_fails.log"
+    },
+    {
+      "task": "t11_alias_tool",
+      "category": "tool",
+      "passed": true,
+      "error": null,
+      "answer": "S-South",
+      "detail": "all tokens present",
+      "messages": 12,
+      "execute_turns": 6,
+      "malformed_turns": 1,
+      "rejected_replies": 1,
+      "rejected_samples": [
+        {
+          "chars": 62,
+          "preview": "I will inspect the SQLite database and resolve the alias code.",
+          "finish_reason": "stop",
+          "output_tokens": 129,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 7,
+      "input_tokens": 24240,
+      "output_tokens": 895,
+      "input_chars": 95741,
+      "peak_input_chars": 50597,
+      "capped_calls": 0,
+      "seconds": 200.27,
+      "log": "~/sable_runs/legacy-guard-fails/t11_alias_tool.log"
+    },
+    {
+      "task": "t18_missing_metric",
+      "category": "robust",
+      "passed": true,
+      "error": null,
+      "answer": "There are no 'ph' measurements in the database (only 'od600', 'viability', and 'yield'), so the mean 'ph' measurement across all runs is undefined (NULL / no value).",
+      "detail": "pattern \"(no|not|isn't|doesn't|does not|cannot|can't|zero|0 rows|none)\\\\b.{0,80}\\\\b(ph|metric|measurement|record|data)|\\\\bph\\\\b.{0,80}\\\\b(not|no|absent|missing)\"",
+      "messages": 10,
+      "execute_turns": 4,
+      "malformed_turns": 0,
+      "rejected_replies": 0,
+      "rejected_samples": [],
+      "llm_calls": 6,
+      "input_tokens": 22029,
+      "output_tokens": 807,
+      "input_chars": 85297,
+      "peak_input_chars": 50470,
+      "capped_calls": 0,
+      "seconds": 193.36,
+      "log": "~/sable_runs/legacy-guard-fails/t18_missing_metric.log"
+    }
+  ]
+}

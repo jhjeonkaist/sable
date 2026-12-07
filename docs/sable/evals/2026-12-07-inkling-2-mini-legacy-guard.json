@@ -1,0 +1,401 @@
+{
+  "meta": {
+    "agent": "biomni.agent:A1",
+    "agent_kwargs": {
+      "tool_selection": "legacy",
+      "chat_compat": true,
+      "loop_guard": true,
+      "max_output_tokens": 2048
+    },
+    "llm": "local",
+    "source": "Custom",
+    "base_url": "http://localhost:8090/v1",
+    "api_key_env": "LOCAL_KEY",
+    "use_tool_retriever": true,
+    "max_llm_calls": 12,
+    "tasks_module": null,
+    "tasks": [
+      "t01_primes",
+      "t04_sql_count",
+      "t06_first_fail",
+      "t10_spec_tool",
+      "t11_alias_tool",
+      "t12_knowhow_clean",
+      "t13_knowhow_drift",
+      "t15_multihop",
+      "t17_wrong_table"
+    ],
+    "started": "2026-12-07 09:39:29",
+    "label": "legacy-guard"
+  },
+  "summary": {
+    "overall": {
+      "n": 9,
+      "passed": 8,
+      "pass_rate": 0.889,
+      "mean_llm_calls": 7.11,
+      "mean_input_tokens": 27281.0,
+      "mean_output_tokens": 1070.33,
+      "mean_peak_input_chars": 50551.11,
+      "mean_execute_turns": 6.56,
+      "mean_malformed_turns": 1.22,
+      "mean_rejected_replies": 1.33,
+      "mean_capped_calls": 0.0,
+      "mean_seconds": 217.52
+    },
+    "by_category": {
+      "basic": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 3.0,
+        "mean_input_tokens": 15390.0,
+        "mean_output_tokens": 562.0,
+        "mean_peak_input_chars": 50366.0,
+        "mean_execute_turns": 1.0,
+        "mean_malformed_turns": 0.0,
+        "mean_rejected_replies": 0.0,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 172.48
+      },
+      "knowhow": {
+        "n": 2,
+        "passed": 1,
+        "pass_rate": 0.5,
+        "mean_llm_calls": 9.0,
+        "mean_input_tokens": 33217.0,
+        "mean_output_tokens": 1843.5,
+        "mean_peak_input_chars": 50649.0,
+        "mean_execute_turns": 10.5,
+        "mean_malformed_turns": 2.5,
+        "mean_rejected_replies": 3.0,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 267.88
+      },
+      "multistep": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 9.0,
+        "mean_input_tokens": 29701.0,
+        "mean_output_tokens": 1038.0,
+        "mean_peak_input_chars": 50573.0,
+        "mean_execute_turns": 8.0,
+        "mean_malformed_turns": 1.0,
+        "mean_rejected_replies": 1.0,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 214.96
+      },
+      "robust": {
+        "n": 1,
+        "passed": 1,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 5.0,
+        "mean_input_tokens": 18514.0,
+        "mean_output_tokens": 759.0,
+        "mean_peak_input_chars": 50452.0,
+        "mean_execute_turns": 4.0,
+        "mean_malformed_turns": 1.0,
+        "mean_rejected_replies": 1.0,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 184.99
+      },
+      "sql": {
+        "n": 2,
+        "passed": 2,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 6.0,
+        "mean_input_tokens": 20665.5,
+        "mean_output_tokens": 684.5,
+        "mean_peak_input_chars": 50478.5,
+        "mean_execute_turns": 4.5,
+        "mean_malformed_turns": 0.5,
+        "mean_rejected_replies": 0.5,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 180.33
+      },
+      "tool": {
+        "n": 2,
+        "passed": 2,
+        "pass_rate": 1.0,
+        "mean_llm_calls": 8.5,
+        "mean_input_tokens": 37079.5,
+        "mean_output_tokens": 1109.0,
+        "mean_peak_input_chars": 50657.0,
+        "mean_execute_turns": 8.0,
+        "mean_malformed_turns": 1.5,
+        "mean_rejected_replies": 1.5,
+        "mean_capped_calls": 0.0,
+        "mean_seconds": 244.41
+      }
+    }
+  },
+  "results": [
+    {
+      "task": "t01_primes",
+      "category": "basic",
+      "passed": true,
+      "error": null,
+      "answer": "76127",
+      "detail": "expected 76127\u00b11e-06, found [76127.0]",
+      "messages": 4,
+      "execute_turns": 1,
+      "malformed_turns": 0,
+      "rejected_replies": 0,
+      "rejected_samples": [],
+      "llm_calls": 3,
+      "input_tokens": 15390,
+      "output_tokens": 562,
+      "input_chars": 64464,
+      "peak_input_chars": 50366,
+      "capped_calls": 0,
+      "seconds": 172.48,
+      "log": "~/sable_runs/legacy-guard/t01_primes.log"
+    },
+    {
+      "task": "t04_sql_count",
+      "category": "sql",
+      "passed": true,
+      "error": null,
+      "answer": "42",
+      "detail": "expected 42\u00b11e-06, found [42.0]",
+      "messages": 10,
+      "execute_turns": 4,
+      "malformed_turns": 0,
+      "rejected_replies": 0,
+      "rejected_samples": [],
+      "llm_calls": 6,
+      "input_tokens": 19693,
+      "output_tokens": 525,
+      "input_chars": 80433,
+      "peak_input_chars": 50441,
+      "capped_calls": 0,
+      "seconds": 172.05,
+      "log": "~/sable_runs/legacy-guard/t04_sql_count.log"
+    },
+    {
+      "task": "t06_first_fail",
+      "category": "sql",
+      "passed": true,
+      "error": null,
+      "answer": "R-0012",
+      "detail": "all tokens present",
+      "messages": 10,
+      "execute_turns": 5,
+      "malformed_turns": 1,
+      "rejected_replies": 1,
+      "rejected_samples": [
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 164,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 6,
+      "input_tokens": 21638,
+      "output_tokens": 844,
+      "input_chars": 84751,
+      "peak_input_chars": 50516,
+      "capped_calls": 0,
+      "seconds": 188.61,
+      "log": "~/sable_runs/legacy-guard/t06_first_fail.log"
+    },
+    {
+      "task": "t10_spec_tool",
+      "category": "tool",
+      "passed": true,
+      "error": null,
+      "answer": "1",
+      "detail": "expected 1\u00b11e-06, found [1.0]",
+      "messages": 18,
+      "execute_turns": 10,
+      "malformed_turns": 2,
+      "rejected_replies": 2,
+      "rejected_samples": [
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 137,
+          "reasoning_tokens": null
+        },
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 215,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 10,
+      "input_tokens": 49354,
+      "output_tokens": 1335,
+      "input_chars": 148723,
+      "peak_input_chars": 50723,
+      "capped_calls": 0,
+      "seconds": 284.36,
+      "log": "~/sable_runs/legacy-guard/t10_spec_tool.log"
+    },
+    {
+      "task": "t11_alias_tool",
+      "category": "tool",
+      "passed": true,
+      "error": null,
+      "answer": "S-South",
+      "detail": "all tokens present",
+      "messages": 12,
+      "execute_turns": 6,
+      "malformed_turns": 1,
+      "rejected_replies": 1,
+      "rejected_samples": [
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 153,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 7,
+      "input_tokens": 24805,
+      "output_tokens": 883,
+      "input_chars": 95568,
+      "peak_input_chars": 50591,
+      "capped_calls": 0,
+      "seconds": 204.45,
+      "log": "~/sable_runs/legacy-guard/t11_alias_tool.log"
+    },
+    {
+      "task": "t12_knowhow_clean",
+      "category": "knowhow",
+      "passed": false,
+      "error": null,
+      "answer": "Execution terminated after 3 consecutive replies without a valid <execute> or <solution> tag.",
+      "detail": "expected 0.837\u00b10.0015, found [3.0]",
+      "messages": 21,
+      "execute_turns": 15,
+      "malformed_turns": 4,
+      "rejected_replies": 5,
+      "rejected_samples": [
+        {
+          "chars": 39,
+          "preview": "I'll inspect the database schema first.",
+          "finish_reason": "stop",
+          "output_tokens": 128,
+          "reasoning_tokens": null
+        },
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 89,
+          "reasoning_tokens": null
+        },
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 404,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 11,
+      "input_tokens": 40012,
+      "output_tokens": 2452,
+      "input_chars": 148576,
+      "peak_input_chars": 50656,
+      "capped_calls": 0,
+      "seconds": 312.98,
+      "log": "~/sable_runs/legacy-guard/t12_knowhow_clean.log"
+    },
+    {
+      "task": "t13_knowhow_drift",
+      "category": "knowhow",
+      "passed": true,
+      "error": null,
+      "answer": "6",
+      "detail": "expected 6\u00b11e-06, found [6.0]",
+      "messages": 12,
+      "execute_turns": 6,
+      "malformed_turns": 1,
+      "rejected_replies": 1,
+      "rejected_samples": [
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 141,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 7,
+      "input_tokens": 26422,
+      "output_tokens": 1235,
+      "input_chars": 102942,
+      "peak_input_chars": 50642,
+      "capped_calls": 0,
+      "seconds": 222.79,
+      "log": "~/sable_runs/legacy-guard/t13_knowhow_drift.log"
+    },
+    {
+      "task": "t15_multihop",
+      "category": "multistep",
+      "passed": true,
+      "error": null,
+      "answer": "I-2; last_maintenance 2026-02-20 07:00",
+      "detail": "all tokens present; all tokens present",
+      "messages": 16,
+      "execute_turns": 8,
+      "malformed_turns": 1,
+      "rejected_replies": 1,
+      "rejected_samples": [
+        {
+          "chars": 0,
+          "preview": "",
+          "finish_reason": "stop",
+          "output_tokens": 161,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 9,
+      "input_tokens": 29701,
+      "output_tokens": 1038,
+      "input_chars": 110640,
+      "peak_input_chars": 50573,
+      "capped_calls": 0,
+      "seconds": 214.96,
+      "log": "~/sable_runs/legacy-guard/t15_multihop.log"
+    },
+    {
+      "task": "t17_wrong_table",
+      "category": "robust",
+      "passed": true,
+      "error": null,
+      "answer": "There is no table named \"run_steps\" in lab.db. The tables present are instruments (5 rows), runs (120 rows), steps (600 rows), and measurements (360 rows). If \"run_steps\" refers to the steps table, it contains 600 rows.",
+      "detail": "expected 600\u00b11e-06, found [5.0, 120.0, 600.0, 360.0, 600.0]",
+      "messages": 8,
+      "execute_turns": 4,
+      "malformed_turns": 1,
+      "rejected_replies": 1,
+      "rejected_samples": [
+        {
+          "chars": 71,
+          "preview": "I'll inspect the SQLite database to find the run_steps table row count.",
+          "finish_reason": "stop",
+          "output_tokens": 121,
+          "reasoning_tokens": null
+        }
+      ],
+      "llm_calls": 5,
+      "input_tokens": 18514,
+      "output_tokens": 759,
+      "input_chars": 75290,
+      "peak_input_chars": 50452,
+      "capped_calls": 0,
+      "seconds": 184.99,
+      "log": "~/sable_runs/legacy-guard/t17_wrong_table.log"
+    }
+  ]
+}
