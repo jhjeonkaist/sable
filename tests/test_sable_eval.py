@@ -190,3 +190,23 @@ def test_every_task_is_solvable_with_tools_protocol_fallback(tmp_path, db):
     failed = {r["task"]: r.get("error") or r.get("detail") for r in report["results"] if not r["passed"]}
     assert not failed, failed
     assert all(r.get("trace") for r in report["results"])
+
+
+def test_matrix_runs_presets_and_writes_summary(tmp_path, db):
+    script = {k: v for k, v in _oracle_script(db).items() if k in ("t01_primes", "t04_sql_count", "t12_knowhow_clean")}
+    script_path = tmp_path / "script.json"
+    script_path.write_text(json.dumps(script))
+    out_dir = tmp_path / "m"
+    cmd = [sys.executable, "-m", "sable_eval", "matrix", "--llm", "fake", "--source", "Custom",
+           "--base-url", "http://127.0.0.1:9/v1", "--no-tool-retriever", "--tasks", ",".join(script),
+           "--jobs", "3", "--configs", "legacy,skills-tools-full", "--out-dir", str(out_dir)]
+    env = {**__import__("os").environ, "SABLE_EVAL_FAKE": str(script_path), "BIOMNI_CUSTOM_API_KEY": "x"}
+    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=900)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    summary = (out_dir / "summary.md").read_text()
+    assert "| passed | 3/3 | 3/3 |" in summary, summary
+    full = json.loads((out_dir / "skills-tools-full.json").read_text())
+    assert full["meta"]["agent_kwargs"]["action_protocol"] == "tools" and full["meta"]["agent_kwargs"]["delegate"] is True
+    # --resume skips existing reports
+    proc = subprocess.run(cmd + ["--resume"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0 and proc.stdout.count("skipped") == 2, proc.stdout + proc.stderr

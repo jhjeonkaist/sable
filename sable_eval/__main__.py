@@ -3,6 +3,8 @@
     python -m sable_eval list
     python -m sable_eval run --llm MODEL --base-url URL --api-key-env VAR --out results/run.json
     python -m sable_eval compare results/a.json results/b.json
+    python -m sable_eval probe --llm MODEL --base-url URL --api-key-env VAR
+    python -m sable_eval matrix --llm MODEL --base-url URL --api-key-env VAR --out-dir results/matrix
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ def _tasks(args):
 
     return _load(getattr(args, "tasks_module", None) or "sable_eval.tasks:TASKS")
 
-METRICS = ["llm_calls", "input_tokens", "output_tokens", "peak_input_chars", "execute_turns", "malformed_turns", "rejected_replies", "capped_calls", "seconds"]
+METRICS = ["llm_calls", "input_tokens", "output_tokens", "peak_input_chars", "execute_turns", "malformed_turns", "rejected_replies", "capped_calls", "tool_calls", "compactions", "seconds"]
 
 
 def _select(args):
@@ -162,14 +164,8 @@ def cmd_compare(args):
         sys.exit(1)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m sable_eval")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    ls = sub.add_parser("list")
-    ls.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
-    ls.set_defaults(fn=cmd_list)
-
-    r = sub.add_parser("run")
+def _add_run_args(r):
+    """Options shared by run and matrix."""
     r.add_argument("--agent", default="biomni.agent:A1", help="module:Class or module:factory (e.g. mypkg.agent:MyAgent)")
     r.add_argument("--agent-kwargs", help="extra constructor kwargs as JSON")
     r.add_argument("--llm", help="model name")
@@ -197,10 +193,51 @@ def main(argv=None):
     r.add_argument("--timeout", type=int, default=900, help="seconds per task")
     r.add_argument("--max-llm-calls", type=int, default=40, help="per-task LLM call budget (0 = unlimited)")
     r.add_argument("--jobs", type=int, default=1)
+
+
+def cmd_matrix(args):
+    from sable_eval.matrix import DEFAULT_CONFIGS, run_matrix
+
+    args.configs = args.configs or DEFAULT_CONFIGS
+    run_matrix(args, cmd_run)
+
+
+def cmd_probe(args):
+    from sable_eval.probe import run_probe
+
+    run_probe(args)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m sable_eval")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    ls = sub.add_parser("list")
+    ls.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
+    ls.set_defaults(fn=cmd_list)
+
+    r = sub.add_parser("run")
+    _add_run_args(r)
     r.add_argument("--workdir", help="where to keep per-task work dirs and logs")
     r.add_argument("--label", help="short name for this run in compare output")
     r.add_argument("--out", required=True)
     r.set_defaults(fn=cmd_run)
+
+    m = sub.add_parser("matrix", help="run several configurations (presets) over the same tasks, then summarize")
+    _add_run_args(m)
+    m.add_argument("--configs", default=None, help="comma-separated presets (default: %s); see sable_eval/matrix.py" % "legacy,skills,legacy-tools,skills-tools")
+    m.add_argument("--out-dir", required=True, help="one report per configuration plus summary.md")
+    m.add_argument("--workdir-root", help="work dirs and logs (default: <out-dir>/work)")
+    m.add_argument("--resume", action="store_true", help="skip configurations whose report already exists")
+    m.set_defaults(fn=cmd_matrix)
+
+    pr = sub.add_parser("probe", help="check what an OpenAI-compatible endpoint supports")
+    pr.add_argument("--llm", required=True, help="model name as the endpoint serves it")
+    pr.add_argument("--base-url", required=True)
+    pr.add_argument("--api-key-env", help="name of the environment variable that holds the API key")
+    pr.add_argument("--max-tokens", type=int, default=2048, help="per request; reasoning models need room to think")
+    pr.add_argument("--timeout", type=int, default=180, help="seconds per request")
+    pr.add_argument("--out", help="write the findings as JSON")
+    pr.set_defaults(fn=cmd_probe)
 
     c = sub.add_parser("compare")
     c.add_argument("a")
