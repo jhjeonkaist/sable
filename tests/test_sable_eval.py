@@ -182,3 +182,11 @@ def test_kernel_executor_custom_tool(tmp_path, db):
     report = _run_cli(tmp_path, script, "--executor", "kernel")
     r = report["results"][0]
     assert r["passed"], r
+
+
+def test_every_task_is_solvable_with_tools_protocol_fallback(tmp_path, db):
+    # Scripted replies use tags; the tools protocol accepts them as a fallback.
+    report = _run_cli(tmp_path, _oracle_script(db), "--action-protocol", "tools", "--traces")
+    failed = {r["task"]: r.get("error") or r.get("detail") for r in report["results"] if not r["passed"]}
+    assert not failed, failed
+    assert all(r.get("trace") for r in report["results"])

@@ -93,6 +93,11 @@ def cmd_run(args):
                          **({"chat_compat": True} if args.chat_compat else {}),
                          **({"loop_guard": True} if args.loop_guard else {}),
                          **({"max_output_tokens": args.max_output_tokens} if args.max_output_tokens else {}),
+                         **({"action_protocol": args.action_protocol} if args.action_protocol else {}),
+                         **({"tool_choice": args.tool_choice} if args.tool_choice else {}),
+                         **({"observation_max_chars": args.observation_max_chars} if args.observation_max_chars else {}),
+                         **({"compact_after_chars": args.compact_after_chars} if args.compact_after_chars else {}),
+                         **({"delegate": True} if args.delegate else {}),
                          **(json.loads(args.agent_kwargs) if args.agent_kwargs else {})},
         "llm": args.llm,
         "source": args.source or ("Custom" if args.base_url else None),
@@ -102,6 +107,7 @@ def cmd_run(args):
         "max_llm_calls": args.max_llm_calls,
         "tasks_module": args.tasks_module,
         "logprobs": args.logprobs,
+        "traces": args.traces,
     }
     tmp = Path(args.workdir or tempfile.mkdtemp(prefix="sable_eval_"))
     tmp.mkdir(parents=True, exist_ok=True)
@@ -178,6 +184,12 @@ def main(argv=None):
     r.add_argument("--logprobs", action="store_true",
                    help="ask an OpenAI-compatible server for per-token logprobs; rejected replies then record the raw "
                         "generated tokens, including any the server leaves out of content and reasoning")
+    r.add_argument("--action-protocol", choices=["xml", "tools"], help="Step 3: XML tags (default) or native function calls")
+    r.add_argument("--tool-choice", choices=["auto", "required"], help="with --action-protocol tools: force a function call each turn")
+    r.add_argument("--observation-max-chars", type=int, help="Step 3: save outputs longer than this to a file, show a preview")
+    r.add_argument("--compact-after-chars", type=int, help="Step 3: summarize older turns past this history size")
+    r.add_argument("--delegate", action="store_true", help="Step 3: offer delegate(task) (tools protocol only)")
+    r.add_argument("--traces", action="store_true", help="Step 4: write a JSONL trace per task under the work dir")
     r.add_argument("--no-tool-retriever", action="store_true", help="disable A1's LLM-based resource retrieval")
     r.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")
     r.add_argument("--tasks", help="comma-separated task ids")

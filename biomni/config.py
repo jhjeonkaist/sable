@@ -58,6 +58,24 @@ class BiomniConfig:
     max_output_tokens: int | None = None
     loop_guard: bool = False
     max_consecutive_runaway: int = 2
+    # Loop modernization (sable Step 3). action_protocol "xml" keeps the <execute>/<solution>
+    # tags; "tools" has the model call functions (execute_code, load_skill, finish, delegate)
+    # through the provider's native tool calling. tool_choice "required" forces a call each turn.
+    action_protocol: str = "xml"
+    tool_choice: str = "auto"
+    # Outputs longer than observation_max_chars are saved to a file under observation_dir
+    # (default: <path>/observations) and the agent sees a preview plus the file path.
+    observation_max_chars: int | None = None
+    observation_dir: str | None = None
+    # Past compact_after_chars of history, older turns are summarized into one message;
+    # the last compact_keep_turns turns stay verbatim.
+    compact_after_chars: int | None = None
+    compact_keep_turns: int = 6
+    # tools protocol only: a delegate(task) function that runs a sub-task in a fresh context.
+    delegate: bool = False
+    delegate_max_turns: int = 16
+    # Step 4: one JSONL trace per run under trace_dir.
+    trace_dir: str | None = None
 
     # Data licensing settings
     commercial_mode: bool = False  # If True, excludes non-commercial datasets
@@ -94,6 +112,24 @@ class BiomniConfig:
             self.loop_guard = os.getenv("BIOMNI_LOOP_GUARD").strip().lower() in ("1", "true", "yes", "on")
         if os.getenv("BIOMNI_MAX_CONSECUTIVE_RUNAWAY"):
             self.max_consecutive_runaway = int(os.getenv("BIOMNI_MAX_CONSECUTIVE_RUNAWAY"))
+        if os.getenv("BIOMNI_ACTION_PROTOCOL"):
+            self.action_protocol = os.getenv("BIOMNI_ACTION_PROTOCOL").strip().lower()
+        if os.getenv("BIOMNI_TOOL_CHOICE"):
+            self.tool_choice = os.getenv("BIOMNI_TOOL_CHOICE").strip().lower()
+        if os.getenv("BIOMNI_OBSERVATION_MAX_CHARS"):
+            self.observation_max_chars = int(os.getenv("BIOMNI_OBSERVATION_MAX_CHARS"))
+        if os.getenv("BIOMNI_OBSERVATION_DIR"):
+            self.observation_dir = os.getenv("BIOMNI_OBSERVATION_DIR")
+        if os.getenv("BIOMNI_COMPACT_AFTER_CHARS"):
+            self.compact_after_chars = int(os.getenv("BIOMNI_COMPACT_AFTER_CHARS"))
+        if os.getenv("BIOMNI_COMPACT_KEEP_TURNS"):
+            self.compact_keep_turns = int(os.getenv("BIOMNI_COMPACT_KEEP_TURNS"))
+        if os.getenv("BIOMNI_DELEGATE"):
+            self.delegate = os.getenv("BIOMNI_DELEGATE").strip().lower() in ("1", "true", "yes", "on")
+        if os.getenv("BIOMNI_DELEGATE_MAX_TURNS"):
+            self.delegate_max_turns = int(os.getenv("BIOMNI_DELEGATE_MAX_TURNS"))
+        if os.getenv("BIOMNI_TRACE_DIR"):
+            self.trace_dir = os.getenv("BIOMNI_TRACE_DIR")
         if os.getenv("BIOMNI_EXECUTOR"):
             self.executor = os.getenv("BIOMNI_EXECUTOR").strip().lower()
         if os.getenv("BIOMNI_SKILLS_DIRS"):

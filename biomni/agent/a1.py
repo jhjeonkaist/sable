@@ -1,7 +1,10 @@
 import glob
 import inspect
+import json
 import os
 import re
+import time
+import uuid
 from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
@@ -9,11 +12,19 @@ from typing import Any, Literal, TypedDict
 
 import pandas as pd
 from dotenv import load_dotenv
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from biomni.agent.actions import (
+    LANG_PREFIX,
+    TOOLS_CORRECTION_TEXT,
+    action_tools,
+    content_text,
+    protocol_prompt,
+    with_ids,
+)
 from biomni.config import default_config
 from biomni.know_how import KnowHowLoader
 from biomni.llm import SourceType, get_llm
@@ -64,6 +75,8 @@ def _raw_token_record(meta: dict) -> dict:
     }
 
 
+TRACE_FIELD_CHARS = 50000
+
 COMPAT_STOP_TAGS = ("</execute>", "</solution>")
 
 # Loop guards (sable Step 3a)
@@ -89,7 +102,14 @@ def compat_messages(messages: list) -> list:
     for m in messages:
         if isinstance(m, AIMessage) and str(m.content).lstrip().startswith("<observation>"):
             m = HumanMessage(content=m.content)
-        if out and not isinstance(m, SystemMessage) and type(out[-1]) is type(m):
+        mergeable = (
+            out
+            and not isinstance(m, SystemMessage | ToolMessage)
+            and type(out[-1]) is type(m)
+            and not getattr(m, "tool_calls", None)
+            and not getattr(out[-1], "tool_calls", None)
+        )
+        if mergeable:
             out[-1] = type(m)(content=f"{out[-1].content}\n\n{m.content}")
         else:
             out.append(m)
@@ -136,6 +156,15 @@ class A1:
         max_output_tokens: int | None = None,
         loop_guard: bool | None = None,
         max_consecutive_runaway: int | None = None,
+        action_protocol: str | None = None,
+        tool_choice: str | None = None,
+        observation_max_chars: int | None = None,
+        observation_dir: str | None = None,
+        compact_after_chars: int | None = None,
+        compact_keep_turns: int | None = None,
+        delegate: bool | None = None,
+        delegate_max_turns: int | None = None,
+        trace_dir: str | None = None,
     ):
         """Initialize the biomni agent.
 
@@ -171,6 +200,22 @@ class A1:
                 Default False.
             max_consecutive_runaway: Consecutive runaway replies that end the run when loop_guard is
                 on. Default 2.
+            action_protocol: "xml" (default) keeps the <execute> / <solution> tags. "tools" has the
+                model act through native function calls: execute_code, load_skill (skills mode), finish,
+                and delegate (when enabled). Replies that still use the tags are accepted.
+            tool_choice: With action_protocol="tools": "auto" (default) or "required" (the model must
+                call a function every turn; needs server support).
+            observation_max_chars: Outputs longer than this are saved to a file and the agent sees a
+                preview and the path. None keeps the upstream behaviour (first 10,000 characters).
+            observation_dir: Where those files go. Default: <path>/observations.
+            compact_after_chars: When the history exceeds this many characters, older turns are
+                summarized into one message before the next call. None (default) never compacts.
+            compact_keep_turns: Turns kept verbatim at the end when compacting. Default 6.
+            delegate: With action_protocol="tools", offer delegate(task), which runs a sub-task with
+                a fresh history (same tools and environment) and returns its answer. Default False.
+            delegate_max_turns: Model calls a delegated sub-task may use. Default 16.
+            trace_dir: Write one JSONL trace per go() call here (model calls, tool calls, executions,
+                timings, final answer). Default None.
 
         """
         # Use default_config values for unspecified parameters
@@ -350,6 +395,27 @@ class A1:
             max_consecutive_runaway = getattr(default_config, "max_consecutive_runaway", 2) or 2
         self.max_consecutive_runaway = max(1, int(max_consecutive_runaway))
         self.rejected_replies: list[dict] = []
+
+        # Loop modernization (sable Step 3) and traces (sable Step 4)
+        def _cfg(value, name, fallback):
+            return value if value is not None else getattr(default_config, name, fallback)
+
+        self.action_protocol = (_cfg(action_protocol, "action_protocol", "xml") or "xml").lower()
+        if self.action_protocol not in ("xml", "tools"):
+            raise ValueError(f"action_protocol must be 'xml' or 'tools', not {self.action_protocol!r}")
+        self.tool_choice = (_cfg(tool_choice, "tool_choice", "auto") or "auto").lower()
+        oc = _cfg(observation_max_chars, "observation_max_chars", None)
+        self.observation_max_chars = int(oc) if oc else None
+        self.observation_dir = _cfg(observation_dir, "observation_dir", None) or os.path.join(self.path, "observations")
+        cc = _cfg(compact_after_chars, "compact_after_chars", None)
+        self.compact_after_chars = int(cc) if cc else None
+        self.compact_keep_turns = max(2, int(_cfg(compact_keep_turns, "compact_keep_turns", 6) or 6))
+        self.delegate_enabled = bool(_cfg(delegate, "delegate", False))
+        self.delegate_max_turns = max(2, int(_cfg(delegate_max_turns, "delegate_max_turns", 16) or 16))
+        self.trace_dir = _cfg(trace_dir, "trace_dir", None)
+        self.compactions: list[dict] = []
+        self._trace_file = None
+        self._delegate_depth = 0
 
         self.configure()
 
@@ -1533,10 +1599,16 @@ Each library is listed with its description to help you understand its functiona
             ):
                 system_prompt += "\n\nIMPORTANT FOR GPT MODELS: You MUST use XML tags <execute> or <solution> in EVERY response. Do not use markdown code blocks (```) - use <execute> tags instead."
 
+            self._maybe_compact(state)
+            if self.action_protocol == "tools":
+                return self._tools_generate(state)
+
             messages = [SystemMessage(content=system_prompt)] + state["messages"]
             if getattr(self, "chat_compat", False):
                 messages = compat_messages(messages)
+            t0 = time.time()
             response = self._llm_for_call().invoke(messages)
+            self._trace_llm(messages, response, time.time() - t0)
 
             # Normalize Responses API content blocks (list of dicts) into a plain string
             content = response.content
@@ -1623,6 +1695,8 @@ Each library is listed with its description to help you understand its functiona
             return state
 
         def execute(state: AgentState) -> AgentState:
+            if self.action_protocol == "tools":
+                return self._tools_execute(state)
             last_message = state["messages"][-1].content
             # Only add the closing tag if it's not already there
             if "<execute>" in last_message and "</execute>" not in last_message:
@@ -1631,81 +1705,7 @@ Each library is listed with its description to help you understand its functiona
             execute_match = re.search(r"<execute>(.*?)</execute>", last_message, re.DOTALL)
             if execute_match:
                 code = execute_match.group(1)
-
-                # Set timeout duration (10 minutes = 600 seconds)
-                timeout = self.timeout_seconds
-
-                kernel_images = None
-                if getattr(self, "_executor", None) is not None:
-                    result, kernel_images = self._run_with_executor(code, timeout)
-                # Check if the code is R code
-                elif (
-                    code.strip().startswith("#!R")
-                    or code.strip().startswith("# R code")
-                    or code.strip().startswith("# R script")
-                ):
-                    # Remove the R marker and run as R code
-                    r_code = re.sub(r"^#!R|^# R code|^# R script", "", code, count=1).strip()
-                    result = run_with_timeout(run_r_code, [r_code], timeout=timeout)
-                # Check if the code is a Bash script or CLI command
-                elif (
-                    code.strip().startswith("#!BASH")
-                    or code.strip().startswith("# Bash script")
-                    or code.strip().startswith("#!CLI")
-                ):
-                    # Handle both Bash scripts and CLI commands with the same function
-                    if code.strip().startswith("#!CLI"):
-                        # For CLI commands, extract the command and run it as a simple bash script
-                        cli_command = re.sub(r"^#!CLI", "", code, count=1).strip()
-                        # Remove any newlines to ensure it's a single command
-                        cli_command = cli_command.replace("\n", " ")
-                        result = run_with_timeout(run_bash_script, [cli_command], timeout=timeout)
-                    else:
-                        # For Bash scripts, remove the marker and run as a bash script
-                        bash_script = re.sub(r"^#!BASH|^# Bash script", "", code, count=1).strip()
-                        result = run_with_timeout(run_bash_script, [bash_script], timeout=timeout)
-                # Otherwise, run as Python code
-                else:
-                    # Clear any previous plots before execution
-                    self._clear_execution_plots()
-
-                    # Inject custom functions into the Python execution environment
-                    self._inject_custom_functions_to_repl()
-                    result = run_with_timeout(run_python_repl, [code], timeout=timeout)
-
-                    # Plots are now captured directly in the execution entry above
-
-                if len(result) > 10000:
-                    result = (
-                        "The output is too long to be added to context. Here are the first 10K characters...\n"
-                        + result[:10000]
-                    )
-
-                # Store the execution result with the triggering message
-                if not hasattr(self, "_execution_results"):
-                    self._execution_results = []
-
-                # Get any plots that were generated during this execution
-                execution_plots = []
-                if kernel_images is not None:
-                    execution_plots = list(kernel_images)
-                else:
-                    try:
-                        from biomni.tool.support_tools import get_captured_plots
-
-                        current_plots = get_captured_plots()
-                        execution_plots = current_plots.copy()
-                    except Exception as e:
-                        print(f"Warning: Could not capture plots from execution: {e}")
-                        execution_plots = []
-
-                # Store the execution result with metadata
-                execution_entry = {
-                    "triggering_message": last_message,  # The AI message that contained <execute>
-                    "images": execution_plots,  # Base64 encoded images from this execution
-                    "timestamp": datetime.now().isoformat(),
-                }
-                self._execution_results.append(execution_entry)
+                result = self._run_code(code, triggering_message=last_message)
 
                 observation = f"\n<observation>{result}</observation>"
                 state["messages"].append(AIMessage(content=observation.strip()))
@@ -1794,7 +1794,15 @@ Each library is listed with its description to help you understand its functiona
                 routing_function,
                 path_map={"execute": "execute", "generate": "generate", "end": END},
             )
-        workflow.add_edge("execute", "generate")
+        if self.action_protocol == "tools":
+            # A finish() call ends the run from the execute node (sable Step 3).
+            workflow.add_conditional_edges(
+                "execute",
+                routing_function,
+                path_map={"execute": "execute", "generate": "generate", "end": "self_critic" if self_critic else END},
+            )
+        else:
+            workflow.add_edge("execute", "generate")
         workflow.add_edge(START, "generate")
 
         # Compile the workflow
@@ -1931,18 +1939,29 @@ Each library is listed with its description to help you understand its functiona
             self.update_system_prompt_with_selected_resources(selected_resources_names)
 
         self.rejected_replies = []
+        self.compactions = []
         inputs = {"messages": [HumanMessage(content=prompt)], "next_step": None}
         config = {"recursion_limit": 500, "configurable": {"thread_id": 42}}
         self.log = []
+        self._log_seen = 0
 
         # Store the final conversation state for markdown generation
         final_state = None
+        message = None
 
-        for s in self.app.stream(inputs, stream_mode="values", config=config):
-            message = s["messages"][-1]
-            out = pretty_print(message)
-            self.log.append(out)
-            final_state = s  # Store the latest state
+        self._trace_open(prompt)
+        error = None
+        try:
+            for s in self.app.stream(inputs, stream_mode="values", config=config):
+                for out in self._new_log_entries(s["messages"]):
+                    self.log.append(out)
+                message = s["messages"][-1]
+                final_state = s  # Store the latest state
+        except BaseException as e:
+            error = f"{type(e).__name__}: {e}"
+            raise
+        finally:
+            self._trace_close(None if message is None else message.content, error)
 
         # Store the conversation state for markdown generation
         self._conversation_state = final_state
@@ -1969,21 +1988,31 @@ Each library is listed with its description to help you understand its functiona
             self.update_system_prompt_with_selected_resources(selected_resources_names)
 
         self.rejected_replies = []
+        self.compactions = []
         inputs = {"messages": [HumanMessage(content=prompt)], "next_step": None}
         config = {"recursion_limit": 500, "configurable": {"thread_id": 42}}
         self.log = []
+        self._log_seen = 0
 
         # Store the final conversation state for markdown generation
         final_state = None
+        message = None
 
-        for s in self.app.stream(inputs, stream_mode="values", config=config):
-            message = s["messages"][-1]
-            out = pretty_print(message)
-            self.log.append(out)
-            final_state = s  # Store the latest state
-
-            # Yield the current step
-            yield {"output": out}
+        self._trace_open(prompt)
+        error = None
+        try:
+            for s in self.app.stream(inputs, stream_mode="values", config=config):
+                message = s["messages"][-1]
+                final_state = s  # Store the latest state
+                for out in self._new_log_entries(s["messages"]):
+                    self.log.append(out)
+                    # Yield the current step
+                    yield {"output": out}
+        except BaseException as e:
+            error = f"{type(e).__name__}: {e}"
+            raise
+        finally:
+            self._trace_close(None if message is None else message.content, error)
 
         # Store the conversation state for markdown generation
         self._conversation_state = final_state
@@ -2172,8 +2201,12 @@ Each library is listed with its description to help you understand its functiona
         """The model used for one agent turn: self.llm, adjusted for chat_compat and max_output_tokens."""
         llm = self.llm
         update = {}
-        if getattr(self, "chat_compat", False) and getattr(llm, "stop", None):
-            update["stop"] = None
+        if getattr(self, "chat_compat", False) or getattr(self, "action_protocol", "xml") == "tools":
+            # Stops are applied on the client: servers may apply them to reasoning too, and a
+            # tools-protocol reply needs none.
+            for key in ("stop", "stop_sequences"):
+                if getattr(llm, key, None):
+                    update[key] = None
         cap = getattr(self, "max_output_tokens", None)
         if cap and hasattr(llm, "max_tokens"):
             update["max_tokens"] = cap
@@ -2184,9 +2217,415 @@ Each library is listed with its description to help you understand its functiona
         except Exception:
             return llm
 
+    def _new_log_entries(self, messages: list) -> list:
+        """Printed log entries for one stream step.
+
+        The XML protocol logs the last message of each step, as upstream does. The tools protocol
+        can add several messages in one step (a function call's results), so it logs each new one.
+        """
+        if getattr(self, "action_protocol", "xml") != "tools":
+            self._log_seen = len(messages)
+            return [pretty_print(messages[-1])]
+        seen = getattr(self, "_log_seen", 0)
+        new = messages[-1:] if seen > len(messages) else (messages[seen:] or messages[-1:])
+        self._log_seen = len(messages)
+        return [pretty_print(m) for m in new]
+
+    def _run_code(self, code: str, triggering_message: str = "") -> str:
+        """Run one action's code (Python, or R / Bash by marker) and return the observation text.
+
+        The body of upstream's execute node, unchanged, so the XML and tools protocols run code
+        the same way (sable Step 3). Long outputs are cut to 10,000 characters, or saved to a
+        file when observation_max_chars is set.
+        """
+
+        # Set timeout duration (10 minutes = 600 seconds)
+        timeout = self.timeout_seconds
+        started = time.time()
+
+        kernel_images = None
+        if getattr(self, "_executor", None) is not None:
+            result, kernel_images = self._run_with_executor(code, timeout)
+        # Check if the code is R code
+        elif (
+            code.strip().startswith("#!R")
+            or code.strip().startswith("# R code")
+            or code.strip().startswith("# R script")
+        ):
+            # Remove the R marker and run as R code
+            r_code = re.sub(r"^#!R|^# R code|^# R script", "", code, count=1).strip()
+            result = run_with_timeout(run_r_code, [r_code], timeout=timeout)
+        # Check if the code is a Bash script or CLI command
+        elif (
+            code.strip().startswith("#!BASH")
+            or code.strip().startswith("# Bash script")
+            or code.strip().startswith("#!CLI")
+        ):
+            # Handle both Bash scripts and CLI commands with the same function
+            if code.strip().startswith("#!CLI"):
+                # For CLI commands, extract the command and run it as a simple bash script
+                cli_command = re.sub(r"^#!CLI", "", code, count=1).strip()
+                # Remove any newlines to ensure it's a single command
+                cli_command = cli_command.replace("\n", " ")
+                result = run_with_timeout(run_bash_script, [cli_command], timeout=timeout)
+            else:
+                # For Bash scripts, remove the marker and run as a bash script
+                bash_script = re.sub(r"^#!BASH|^# Bash script", "", code, count=1).strip()
+                result = run_with_timeout(run_bash_script, [bash_script], timeout=timeout)
+        # Otherwise, run as Python code
+        else:
+            # Clear any previous plots before execution
+            self._clear_execution_plots()
+
+            # Inject custom functions into the Python execution environment
+            self._inject_custom_functions_to_repl()
+            result = run_with_timeout(run_python_repl, [code], timeout=timeout)
+
+            # Plots are now captured directly in the execution entry above
+
+        result = self._shorten_observation(str(result), code)
+
+        # Store the execution result with the triggering message
+        if not hasattr(self, "_execution_results"):
+            self._execution_results = []
+
+        # Get any plots that were generated during this execution
+        execution_plots = []
+        if kernel_images is not None:
+            execution_plots = list(kernel_images)
+        else:
+            try:
+                from biomni.tool.support_tools import get_captured_plots
+
+                current_plots = get_captured_plots()
+                execution_plots = current_plots.copy()
+            except Exception as e:
+                print(f"Warning: Could not capture plots from execution: {e}")
+                execution_plots = []
+
+        # Store the execution result with metadata
+        execution_entry = {
+            "triggering_message": triggering_message,  # The AI message that contained <execute>
+            "images": execution_plots,  # Base64 encoded images from this execution
+            "timestamp": datetime.now().isoformat(),
+        }
+        self._execution_results.append(execution_entry)
+        self._trace("execution", code=code, output=result, seconds=round(time.time() - started, 3))
+        return result
+
+    # ---- tools action protocol (sable Step 3) ------------------------------------------
+
+    def _action_tool_schemas(self) -> list[dict]:
+        return action_tools(skills=self._skills_active(), delegate=self._delegate_offered())
+
+    def _skills_active(self) -> bool:
+        return getattr(self, "tool_selection", "legacy") == "skills" and self.skill_registry is not None
+
+    def _delegate_offered(self) -> bool:
+        return bool(getattr(self, "delegate_enabled", False)) and self._delegate_depth == 0
+
+    def _tools_generate(self, state: AgentState) -> AgentState:
+        """One model turn with native function calling. Tag replies are still accepted."""
+        system_prompt = self.system_prompt + protocol_prompt(self._skills_active(), self._delegate_offered())
+        messages = [SystemMessage(content=system_prompt)] + state["messages"]
+        if getattr(self, "chat_compat", False):
+            messages = compat_messages(messages)
+        llm = self._llm_for_call()
+        if not hasattr(llm, "bind_tools"):
+            raise TypeError(f"action_protocol='tools' needs a chat model with bind_tools(); got {type(llm).__name__}")
+        kwargs = {"tool_choice": "required"} if self.tool_choice == "required" else {}
+        bound = llm.bind_tools(self._action_tool_schemas(), **kwargs)
+        t0 = time.time()
+        response = bound.invoke(messages)
+        self._trace_llm(messages, response, time.time() - t0)
+
+        text = content_text(response.content)
+        calls = with_ids(getattr(response, "tool_calls", None) or [])
+        invalid = with_ids(getattr(response, "invalid_tool_calls", None) or [])
+        if calls or invalid:
+            state["messages"].append(AIMessage(content=text, tool_calls=calls, invalid_tool_calls=invalid))
+            state["next_step"] = "execute"
+            return state
+
+        # No function call: accept the tag protocol as a fallback.
+        text = cut_after_first_stop(text)
+        if "<execute>" in text and "</execute>" not in text:
+            text += "</execute>"
+        if "<solution>" in text and "</solution>" not in text:
+            text += "</solution>"
+        state["messages"].append(AIMessage(content=text.strip()))
+        if re.search(r"<solution>(.*?)</solution>", text, re.DOTALL | re.IGNORECASE):
+            state["next_step"] = "end"
+        elif re.search(r"<execute>(.*?)</execute>", text, re.DOTALL | re.IGNORECASE):
+            state["next_step"] = "execute"
+        elif getattr(self, "loop_guard", False):
+            self._handle_malformed_reply(state, text, response, correction=TOOLS_CORRECTION_TEXT)
+        else:
+            state["messages"].append(HumanMessage(content=TOOLS_CORRECTION_TEXT))
+            state["next_step"] = "generate"
+        return state
+
+    def _tools_execute(self, state: AgentState) -> AgentState:
+        """Run the function calls of the last reply; each gets a ToolMessage with its result."""
+        last = state["messages"][-1]
+        calls = getattr(last, "tool_calls", None) or []
+        invalid = getattr(last, "invalid_tool_calls", None) or []
+        if not calls and not invalid:
+            text = content_text(last.content)
+            m = re.search(r"<execute>(.*?)</execute>", text, re.DOTALL | re.IGNORECASE)
+            if m:
+                result = self._run_code(m.group(1), triggering_message=text)
+                state["messages"].append(HumanMessage(content=f"<observation>{result}</observation>"))
+            state["next_step"] = "generate"
+            return state
+
+        names = [t["function"]["name"] for t in self._action_tool_schemas()]
+        answer = None
+        for c in invalid:
+            name = c.get("name") or "unknown"
+            out = (
+                f"Error: the arguments for {name} could not be parsed ({c.get('error') or 'invalid JSON'}). "
+                "Call it again with valid JSON arguments."
+            )
+            state["messages"].append(ToolMessage(content=out, tool_call_id=c["id"], name=name))
+            self._trace("tool_result", name=name, ok=False, output=out)
+        for c in calls:
+            name = c.get("name") or ""
+            args = c.get("args") or {}
+            t0 = time.time()
+            ok = True
+            if name == "execute_code":
+                code = str(args.get("code") or "")
+                lang = str(args.get("language") or "python").lower()
+                if code.strip():
+                    out = self._run_code(LANG_PREFIX.get(lang, "") + code, triggering_message=code)
+                else:
+                    out, ok = "Error: execute_code was called without code.", False
+            elif name == "load_skill" and "load_skill" in names:
+                try:
+                    out = self.skill_registry.load(str(args.get("name") or ""), args.get("item") or None)
+                except Exception as e:  # noqa: BLE001 - report to the model
+                    out, ok = f"Error loading skill: {e}", False
+            elif name == "delegate" and "delegate" in names:
+                out = self._delegate(str(args.get("task") or ""))
+            elif name == "finish":
+                answer = str(args.get("answer") if args.get("answer") is not None else "")
+                out = "Final answer recorded."
+            else:
+                out, ok = f"Error: there is no function {name!r}. Available: {', '.join(names)}.", False
+            state["messages"].append(ToolMessage(content=str(out), tool_call_id=c["id"], name=name or "unknown"))
+            self._trace("tool_result", name=name, ok=ok, seconds=round(time.time() - t0, 3), output=out)
+
+        if answer is not None:
+            state["messages"].append(AIMessage(content=f"<solution>{answer}</solution>"))
+            state["next_step"] = "end"
+        else:
+            state["next_step"] = "generate"
+        return state
+
+    def _delegate(self, task: str) -> str:
+        """Run a sub-task with a fresh history and the same environment; return its answer."""
+        if not task.strip():
+            return "Error: delegate was called without a task."
+        if self._delegate_depth > 0:
+            return "Error: a delegated task cannot delegate again."
+        from langgraph.errors import GraphRecursionError
+
+        prompt = (
+            "You are a helper working on one part of a larger task. Work only on the sub-task below and "
+            "call finish with a complete, self-contained answer.\n\nSub-task:\n" + task
+        )
+        self._delegate_depth += 1
+        self._trace("delegate_start", task=task)
+        answer = None
+        try:
+            config = {
+                "recursion_limit": 2 * self.delegate_max_turns + 2,
+                "configurable": {"thread_id": f"delegate-{uuid.uuid4().hex[:8]}"},
+            }
+            final = self.app.invoke({"messages": [HumanMessage(content=prompt)], "next_step": None}, config=config)
+            text = content_text(final["messages"][-1].content)
+            m = re.findall(r"<solution>(.*?)</solution>", text, re.DOTALL | re.IGNORECASE)
+            answer = m[-1].strip() if m else text.strip()
+            return answer or "The helper finished without an answer."
+        except GraphRecursionError:
+            answer = f"Error: the helper did not finish within {self.delegate_max_turns} turns."
+            return answer
+        except Exception as e:  # noqa: BLE001 - report to the model
+            answer = f"Error: the helper failed: {type(e).__name__}: {e}"
+            return answer
+        finally:
+            self._delegate_depth -= 1
+            self._trace("delegate_end", answer=answer)
+
+    # ---- long outputs and compaction (sable Step 3) --------------------------------------
+
+    def _shorten_observation(self, result: str, code: str = "") -> str:
+        """Upstream cuts outputs at 10,000 characters. With observation_max_chars, save them instead."""
+        limit = getattr(self, "observation_max_chars", None)
+        if not limit:
+            if len(result) > 10000:
+                result = (
+                    "The output is too long to be added to context. Here are the first 10K characters...\n"
+                    + result[:10000]
+                )
+            return result
+        if len(result) <= limit:
+            return result
+        folder = os.path.abspath(self.observation_dir)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"output_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(result)
+        head, tail = result[: limit * 2 // 3], result[-(limit // 3) :]
+        self._trace("observation_saved", path=path, chars=len(result))
+        return (
+            f"[Output of {len(result):,} characters saved to {path}. Showing the first {len(head):,} and the "
+            f"last {len(tail):,} characters; read the file in code if you need the rest.]\n"
+            f"{head}\n[...]\n{tail}"
+        )
+
+    @staticmethod
+    def _message_chars(m) -> int:
+        n = len(content_text(getattr(m, "content", "")))
+        calls = getattr(m, "tool_calls", None)
+        return n + (len(str(calls)) if calls else 0)
+
+    def _maybe_compact(self, state: AgentState) -> None:
+        """Summarize older turns into one message when the history is past compact_after_chars."""
+        limit = getattr(self, "compact_after_chars", None)
+        msgs = state["messages"]
+        if not limit or len(msgs) < 4:
+            return
+        total = sum(self._message_chars(m) for m in msgs)
+        if total <= limit:
+            return
+        cut = len(msgs) - 2 * self.compact_keep_turns
+        # Never separate a function call from its results, or start the kept part with a result.
+        while cut > 1 and isinstance(msgs[cut], ToolMessage):
+            cut -= 1
+        if cut <= 2:
+            return
+        old = msgs[1:cut]
+        lines = []
+        for m in old:
+            role = {"human": "user", "ai": "assistant", "tool": "tool result"}.get(m.type, m.type)
+            text = content_text(m.content)[:4000]
+            for c in getattr(m, "tool_calls", None) or []:
+                text += f"\n[call {c.get('name')}: {str(c.get('args'))[:3000]}]"
+            lines.append(f"[{role}] {text}")
+        transcript = "\n\n".join(lines)[-120000:]
+        request = [
+            SystemMessage(content="You compress the working history of an agent so it can continue its task."),
+            HumanMessage(
+                content="Task:\n" + content_text(msgs[0].content)[:8000] + "\n\nEarlier steps:\n" + transcript + "\n\n"
+                "Write a concise summary of these steps for the agent's own later use: what was tried, key results "
+                "and numbers, names of variables and files that hold data, errors and how they were resolved, and "
+                "what remains to do. Keep every fact needed to finish the task. Plain text, no tags."
+            ),
+        ]
+        try:
+            llm = self._llm_for_call()
+            t0 = time.time()
+            response = llm.invoke(request)
+            self._trace_llm(request, response, time.time() - t0, purpose="compaction")
+            summary = content_text(response.content).strip()
+        except Exception as e:  # noqa: BLE001 - keep working without compaction
+            print(f"Compaction skipped: {type(e).__name__}: {e}")
+            return
+        if not summary:
+            return
+        kept = msgs[cut:]
+        new = [msgs[0], HumanMessage(content=f"[Summary of earlier steps (history compacted)]\n{summary}")] + kept
+        after = sum(self._message_chars(m) for m in new)
+        record = {"before_chars": total, "after_chars": after, "messages_removed": len(old)}
+        self.compactions.append(record)
+        self._trace("compaction", **record)
+        print(f"History compacted: {total:,} -> {after:,} characters ({len(old)} messages summarized)")
+        state["messages"][:] = new
+
+    # ---- traces (sable Step 4) ---------------------------------------------------------
+
+    def _trace_open(self, prompt: str) -> None:
+        self._trace_close_file()
+        self.last_trace_path = None
+        if not getattr(self, "trace_dir", None):
+            return
+        os.makedirs(self.trace_dir, exist_ok=True)
+        path = os.path.join(self.trace_dir, f"run_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}.jsonl")
+        self._trace_file = open(path, "a", encoding="utf-8")  # noqa: SIM115 - closed in _trace_close_file
+        self.last_trace_path = path
+        model = getattr(self.llm, "model_name", None) or getattr(self.llm, "model", None)
+        self._trace(
+            "run_start",
+            prompt=prompt,
+            model=str(model),
+            action_protocol=self.action_protocol,
+            tool_selection=getattr(self, "tool_selection", "legacy"),
+            executor=getattr(self, "executor_kind", None),
+            system_prompt_chars=len(getattr(self, "system_prompt", "") or ""),
+        )
+
+    def _trace(self, event: str, **data) -> None:
+        f = getattr(self, "_trace_file", None)
+        if f is None:
+            return
+        rec = {"time": datetime.now().isoformat(timespec="milliseconds"), "event": event}
+        if getattr(self, "_delegate_depth", 0):
+            rec["depth"] = self._delegate_depth
+        for k, v in data.items():
+            rec[k] = v[:TRACE_FIELD_CHARS] if isinstance(v, str) else v
+        try:
+            f.write(json.dumps(rec, default=str, ensure_ascii=False) + "\n")
+            f.flush()
+        except Exception:
+            pass
+
+    def _trace_llm(self, messages, response, seconds: float, purpose: str = "turn") -> None:
+        if getattr(self, "_trace_file", None) is None:
+            return
+        meta = getattr(response, "response_metadata", None) or {}
+        usage = getattr(response, "usage_metadata", None) or {}
+        extra = getattr(response, "additional_kwargs", None) or {}
+        self._trace(
+            "llm_call",
+            purpose=purpose,
+            seconds=round(seconds, 3),
+            input_messages=len(messages),
+            input_chars=sum(self._message_chars(m) for m in messages),
+            output=content_text(getattr(response, "content", "")),
+            reasoning=extra.get("reasoning_content") or "",
+            tool_calls=[{"name": c.get("name"), "args": c.get("args")} for c in (getattr(response, "tool_calls", None) or [])],
+            finish_reason=meta.get("finish_reason") or meta.get("stop_reason"),
+            input_tokens=usage.get("input_tokens"),
+            output_tokens=usage.get("output_tokens"),
+        )
+
+    def _trace_close(self, final_answer=None, error: str | None = None) -> None:
+        if getattr(self, "_trace_file", None) is None:
+            return
+        self._trace(
+            "run_end",
+            answer=None if final_answer is None else str(final_answer),
+            error=error,
+            rejected_replies=len(getattr(self, "rejected_replies", []) or []),
+            compactions=len(getattr(self, "compactions", []) or []),
+        )
+        self._trace_close_file()
+
+    def _trace_close_file(self) -> None:
+        f = getattr(self, "_trace_file", None)
+        self._trace_file = None
+        if f is not None:
+            try:
+                f.close()
+            except Exception:
+                pass
+
+
     # ---- loop guards (sable Step 3a) ------------------------------------------------
 
-    def _handle_malformed_reply(self, state, msg: str, response) -> None:
+    def _handle_malformed_reply(self, state, msg: str, response, correction: str = CORRECTION_TEXT) -> None:
         """Record a tag-less reply, replace it with a stub if it ran away, and correct or stop.
 
         Upstream keeps the whole rejected reply in the history. When a reply ran away to the
@@ -2251,7 +2690,7 @@ Each library is listed with its description to help you understand its functiona
             while (
                 i >= 1
                 and isinstance(msgs[i], HumanMessage)
-                and str(msgs[i].content).startswith(CORRECTION_TEXT[:40])
+                and str(msgs[i].content).startswith(correction[:40])
                 and isinstance(msgs[i - 1], AIMessage)
                 and str(msgs[i - 1].content).startswith(REJECTED_STUB_RUNAWAY)
             ):
@@ -2269,7 +2708,7 @@ Each library is listed with its description to help you understand its functiona
             )
             state["next_step"] = "end"
         else:
-            state["messages"].append(HumanMessage(content=CORRECTION_TEXT))
+            state["messages"].append(HumanMessage(content=correction))
             state["next_step"] = "generate"
 
     # ---- executor (sable Step 2) ------------------------------------------------------
@@ -2323,6 +2762,20 @@ Each library is listed with its description to help you understand its functiona
 
     def _skills_prompt_section(self) -> str:
         """The part of the system prompt that lists skills. Override to change the wording."""
+        if getattr(self, "action_protocol", "xml") == "tools":
+            return f"""
+
+Skills:
+Functions and know-how are organized as skills. Only their names and descriptions are listed below.
+Before using a function or following a procedure, call load_skill(name) for the skill that covers it.
+It returns the skill: what it is for, how to import or call its functions, and its procedures.
+For full details of one function or one section: load_skill(name, item).
+Load only what the task needs; you can load more skills at any time.
+Know-how skills hold rules and definitions that override general assumptions, so load the relevant ones first.
+----
+{self.skill_registry.catalog()}
+----
+"""
         return f"""
 
 Skills:

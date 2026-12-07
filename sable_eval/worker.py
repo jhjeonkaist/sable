@@ -98,14 +98,21 @@ def _agent_messages(agent) -> list:
 
 
 def _turn_stats(messages) -> dict:
-    executes = malformed = 0
+    executes = malformed = tool_calls = 0
     for m in messages:
         text = str(getattr(m, "content", ""))
-        if "<execute>" in text:
+        if "<execute>" in text and getattr(m, "type", "") == "ai":
             executes += 1
-        if "Please follow the instruction" in text or "repeated parsing errors" in text:
+        calls = getattr(m, "tool_calls", None) or []
+        tool_calls += len(calls)
+        executes += sum(1 for c in calls if c.get("name") == "execute_code")
+        if getattr(m, "type", "") == "human" and (
+            "Please follow the instruction" in text or "did not call a function" in text
+        ):
             malformed += 1
-    return {"messages": len(messages), "execute_turns": executes, "malformed_turns": malformed}
+        elif "repeated parsing errors" in text:
+            malformed += 1
+    return {"messages": len(messages), "execute_turns": executes, "malformed_turns": malformed, "tool_calls": tool_calls}
 
 
 def _rejected_stats(agent) -> dict:
@@ -154,6 +161,8 @@ def main(argv=None):
         }
         kwargs = {k: v for k, v in kwargs.items() if v is not None}
         kwargs.update(cfg.get("agent_kwargs") or {})
+        if cfg.get("traces"):
+            kwargs["trace_dir"] = str(workdir / "_traces")
         agent = agent_cls(**kwargs)
 
         fake = os.environ.get("SABLE_EVAL_FAKE")
@@ -161,7 +170,12 @@ def main(argv=None):
             from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
             script = json.loads(Path(fake).read_text())[task.id]
-            agent.llm = FakeListChatModel(responses=script)
+
+            class _ScriptedFake(FakeListChatModel):
+                def bind_tools(self, tools, **kwargs):  # tools protocol: scripted replies use the tag fallback
+                    return self
+
+            agent.llm = _ScriptedFake(responses=script)
 
         if cfg.get("logprobs") and "logprobs" in getattr(type(agent.llm), "model_fields", {}):
             agent.llm = agent.llm.model_copy(update={"logprobs": True})
@@ -200,6 +214,9 @@ def main(argv=None):
         try:
             result.update(_rejected_stats(agent))
             result.update(_turn_stats(_agent_messages(agent)))
+            result["compactions"] = len(getattr(agent, "compactions", []) or [])
+            if getattr(agent, "last_trace_path", None):
+                result["trace"] = agent.last_trace_path
         except Exception:  # noqa: BLE001 - stats are best effort
             pass
 

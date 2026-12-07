@@ -458,6 +458,13 @@ def pretty_print(message, printout=True):
         if message.name is not None:
             title += f"\nName: {message.name}"
         title += f"\n\n{message.content}"
+        # sable Step 3: show native function calls (tools action protocol)
+        for call in getattr(message, "tool_calls", None) or []:
+            args = call.get("args") or {}
+            if isinstance(args, dict) and "code" in args:
+                title += f"\n[{call.get('name')}]\n{args.get('code')}"
+            else:
+                title += f"\n[{call.get('name')}] {args}"
         if printout:
             print(f"{title}")
     return title
