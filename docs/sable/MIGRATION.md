@@ -145,6 +145,7 @@ Status: implemented, off by default (`loop_guard=True` / `BIOMNI_LOOP_GUARD=1`; 
 
 | Date | Step | Change | Eval |
 |---|---|---|---|
+| 2026-12-07 | 3a | `sable_eval run --logprobs`: rejected replies record the raw generated tokens (`raw_head`, `raw_tail`, `raw_has_execute`), to check whether the server drops `<execute>` blocks (guards5 runaway replies repeat one sentence with nothing between copies while the reasoning says it is writing the tag) | pending run |
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |
 | 2026-12-06 | — | Fixed upstream bug: `KnowHowLoader.add_custom_document()` omitted `content_without_metadata`, so any know-how added through the API crashed `configure()` with `KeyError` | — |
 | 2026-12-07 | 3a | Guard stop now applies only to runaway replies (default 2); short/empty replies are corrected, not counted. Reasoning text kept for Custom sources and recorded on rejected replies | pending rerun |
@@ -161,4 +162,3 @@ Status: implemented, off by default (`loop_guard=True` / `BIOMNI_LOOP_GUARD=1`; 
 | 2026-12-06 | 2 | Kernel executor (`executor="kernel"`): per-agent kernel, interrupt/restart timeouts, credential scrubbing, tools and skills bridged into the kernel; oracle eval passes under it | task success pending real-model run |
 | 2026-12-06 | 1 | Skills mode (`tool_selection="skills"`): prompt 181,562 → 29,241 chars; retriever call removed | task success pending real-model run |
 | 2026-12-06 | 0 | Built `sable_eval`: 20 offline tasks, per-task subprocess runner, compare report, oracle test proving every task solvable | baseline pending a real model run |
-| 2026-12-07 | 3a | `sable_eval run --logprobs`: rejected replies record the raw generated tokens (`raw_head`, `raw_tail`, `raw_has_execute`), to check whether the server drops `<execute>` blocks (guards5 runaway replies repeat one sentence with nothing between copies while the reasoning says it is writing the tag) | pending run |
