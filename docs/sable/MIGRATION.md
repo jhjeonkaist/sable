@@ -145,6 +145,7 @@ Status: implemented, off by default (`loop_guard=True` / `BIOMNI_LOOP_GUARD=1`; 
 
 | Date | Step | Change | Eval |
 |---|---|---|---|
+| 2026-12-07 | 3a | Work on Inkling 2 Mini paused (run-to-run variance of about one task; quirks may not transfer). Logprobs check not run. Next measurement on other OpenAI-compatible endpoints, following the new step-by-step section in `sable_eval/README.md` | paused |
 | 2026-12-07 | 3a | `sable_eval run --logprobs`: rejected replies record the raw generated tokens (`raw_head`, `raw_tail`, `raw_has_execute`), to check whether the server drops `<execute>` blocks (guards5 runaway replies repeat one sentence with nothing between copies while the reasoning says it is writing the tag) | pending run |
 | 2026-12-06 | — | Imported upstream snapshot; wrote this plan | — |
 | 2026-12-06 | — | Fixed upstream bug: `KnowHowLoader.add_custom_document()` omitted `content_without_metadata`, so any know-how added through the API crashed `configure()` with `KeyError` | — |

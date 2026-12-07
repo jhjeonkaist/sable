@@ -70,25 +70,11 @@ Also added: `chat_compat=True` / `BIOMNI_CHAT_COMPAT=1` / `--chat-compat` for st
 
 **First real-model comparison (2026-12-06/07, Inkling 2 Mini, `--chat-compat`, low reasoning effort, retriever on):** skills 20/20, legacy 16/20, kernel check 3/3. Skills is faster (136 s vs 211 s per task) but uses about twice the input tokens. Runaway generation to the 8,192-token cap caused 3 of 4 failures and 80% of generation time. Results, failure analysis and a proposed Step 3 order: `docs/sable/evals/2026-12-06-inkling-2-mini.md`. Step 3 waits for the user's decision.
 
-## Next job: check whether the server hides `<execute>` blocks
+## Next job: none (paused)
 
-Read `docs/sable/evals/2026-12-07-inkling-2-mini-guards5.md` first. The three runaway replies in guards5 are degenerate loops: the visible content is one sentence repeated with nothing between the copies ("I'll load the custom tools skill first to learn how to resolve the alias.I'll load the custom tools skill first..."), and the reasoning repeats "Need actual execute tag now." / "I keep failing. Let me write the execute tag now." The model believes it is writing tags that never reach the content. Together with the earlier empty replies that report hundreds of output tokens, this suggests something between the model and `content` drops text: special tokens the server does not render, or a parser in `--jinja` mode (reasoning or tool-call extraction) that removes blocks.
+Work on the local test model (Inkling 2 Mini) is **paused by the user's decision** (2026-12-07). Its results vary by about one task between identical runs, and its quirks may not carry over to the models that matter. The next measurement happens on other endpoints, outside this machine, following "Running on your own endpoint" in `sable_eval/README.md`. The planned logprobs check (`--logprobs`, see `docs/sable/evals/2026-12-07-inkling-2-mini-guards5.md`) is not run.
 
-New: `sable_eval run --logprobs` asks the server for per-token logprobs. Each rejected reply then records the raw generated tokens joined (`raw_head`, `raw_tail`, `raw_token_count`, `raw_chars`, `raw_has_execute`), and results add `rejected_raw_has_execute` per task. If llama-server lists reasoning tokens in logprobs too, `raw_*` covers the whole generation.
-
-1. **Server.** The 8090 test server is down. Ask the user before starting it (rule 5). Same flags as before; do not change them for this run.
-2. **Run skills core with logprobs** (same settings as guards5 plus `--logprobs`):
-   ```bash
-   export LOCAL_KEY=none
-   CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
-   COMMON="--llm local --base-url http://localhost:8090/v1 --api-key-env LOCAL_KEY --chat-compat --timeout 3600 --max-llm-calls 12 --jobs 1 --tasks $CORE --loop-guard --max-output-tokens 2048 --logprobs"
-   python -m sable_eval run $COMMON --tool-selection skills --label skills-logprobs --workdir ~/sable_runs/skills-logprobs --out results/skills-logprobs.json
-   ```
-   First check with one `curl` that the server returns `choices[0].logprobs.content` for `"logprobs": true`; if it does not, record that and stop.
-3. **Answer:** for rejected replies, compare `raw_token_count` with `output_tokens`, and `raw_chars` with content plus reasoning characters. Quote `raw_tail` of two empty replies and one runaway reply. Is `<execute>` in the raw tokens (`raw_has_execute`)?
-   - **Yes, often:** the server drops the blocks. Record which tokens surround them (special tokens such as `<|...|>`, a tool-call marker, a think marker). Stop; the cloud session decides between a client-side fix and a server flag (for example `--reasoning-format none`, which needs the user's approval because it changes the server).
-   - **No:** the model really does not write the tag; the text is what it is. Record it; Step 3a stays closed, and the next work moves off this model (see the guards5 record).
-4. **Record** in `docs/sable/evals/2026-MM-DD-inkling-2-mini-logprobs.md` plus the JSON report; MIGRATION.md §4 line; commit and push. Ask the user before stopping the server.
+Do not start the 8090 test server or any eval run unless the user asks. If asked to resume, start from the guards5 record.
 
 ## What the numbers decide
 
