@@ -165,6 +165,7 @@ class A1:
         delegate: bool | None = None,
         delegate_max_turns: int | None = None,
         trace_dir: str | None = None,
+        echo_reasoning: bool | None = None,
     ):
         """Initialize the biomni agent.
 
@@ -216,6 +217,9 @@ class A1:
             delegate_max_turns: Model calls a delegated sub-task may use. Default 16.
             trace_dir: Write one JSONL trace per go() call here (model calls, tool calls, executions,
                 timings, final answer). Default None.
+            echo_reasoning: For OpenAI-compatible servers (source="Custom"): send the model's reasoning
+                text back with its earlier function-call turns, for reasoning models whose servers
+                expect it. Default False.
 
         """
         # Use default_config values for unspecified parameters
@@ -413,6 +417,9 @@ class A1:
         self.delegate_enabled = bool(_cfg(delegate, "delegate", False))
         self.delegate_max_turns = max(2, int(_cfg(delegate_max_turns, "delegate_max_turns", 16) or 16))
         self.trace_dir = _cfg(trace_dir, "trace_dir", None)
+        self.echo_reasoning = bool(_cfg(echo_reasoning, "echo_reasoning", False))
+        if self.echo_reasoning and "echo_reasoning" in getattr(type(self.llm), "model_fields", {}):
+            self.llm = self.llm.model_copy(update={"echo_reasoning": True})
         self.compactions: list[dict] = []
         self._trace_file = None
         self._delegate_depth = 0
@@ -2343,7 +2350,11 @@ Each library is listed with its description to help you understand its functiona
         calls = with_ids(getattr(response, "tool_calls", None) or [])
         invalid = with_ids(getattr(response, "invalid_tool_calls", None) or [])
         if calls or invalid:
-            state["messages"].append(AIMessage(content=text, tool_calls=calls, invalid_tool_calls=invalid))
+            reasoning = (getattr(response, "additional_kwargs", None) or {}).get("reasoning_content")
+            extra = {"reasoning_content": reasoning} if reasoning else {}
+            state["messages"].append(
+                AIMessage(content=text, tool_calls=calls, invalid_tool_calls=invalid, additional_kwargs=extra)
+            )
             state["next_step"] = "execute"
             return state
 

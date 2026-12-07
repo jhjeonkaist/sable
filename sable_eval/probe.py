@@ -139,6 +139,16 @@ def run_probe(args) -> dict:
         names = [c["function"]["name"] for c in r["tool_calls"]]
         return {"ok": True, "note": f"tool result accepted; next: {names or repr(r['content'][:60])}"}
 
+    def reasoning_echo():
+        msgs = [
+            {"role": "user", "content": "Use execute_code to print 2+2, then call finish with the result."},
+            {"role": "assistant", "content": "", "reasoning_content": "I should run the code first.", "tool_calls": [
+                {"id": "call_probe2", "type": "function", "function": {"name": "execute_code", "arguments": json.dumps({"code": "print(2+2)"})}}]},
+            {"role": "tool", "tool_call_id": "call_probe2", "content": "4"},
+        ]
+        client.chat.completions.create(model=model, messages=msgs, tools=[EXECUTE_CODE, FINISH], max_tokens=args.max_tokens)
+        return {"ok": True, "note": "reasoning_content on an assistant turn accepted"}
+
     def tool_choice_required():
         msgs = [{"role": "user", "content": "What is 2+2?"}]
         r = _msg(client.chat.completions.create(model=model, messages=msgs, tools=[EXECUTE_CODE, FINISH], tool_choice="required", max_tokens=args.max_tokens))
@@ -151,21 +161,26 @@ def run_probe(args) -> dict:
     check("stop_sequences", stop_sequences)
     check("tool_call", tool_call)
     check("tool_roundtrip", tool_roundtrip)
+    check("reasoning_echo", reasoning_echo)
     check("tool_choice_required", tool_choice_required)
 
     flags = []
     if not checks["consecutive_assistant"]["ok"] or not checks["stop_sequences"]["ok"]:
         flags.append("--chat-compat")
-    tools_ok = checks["tool_call"]["ok"] and checks["tool_roundtrip"]["ok"]
+    tools_ok = checks["tool_call"]["ok"] and (checks["tool_roundtrip"]["ok"] or checks["reasoning_echo"]["ok"])
+    echo = checks["tool_call"]["ok"] and not checks["tool_roundtrip"]["ok"] and checks["reasoning_echo"]["ok"]
     recommendation = {
         "flags_for_every_run": flags,
         "tools_protocol": tools_ok,
         "tool_choice_required": tools_ok and checks["tool_choice_required"]["ok"],
+        "echo_reasoning": echo,
         "reasoning_returned": checks["chat"].get("reasoning_chars", 0) > 0,
     }
     print()
     print("Flags for every run: " + (" ".join(flags) if flags else "(none)"))
     print("Tools protocol (--action-protocol tools): " + ("usable" if tools_ok else "NOT usable on this endpoint"))
+    if echo:
+        print("Tools protocol needs --echo-reasoning (tool turns are rejected without the reasoning text)")
     if tools_ok:
         print("--tool-choice required: " + ("usable" if recommendation["tool_choice_required"] else "not supported"))
     print("Reasoning text returned: " + ("yes" if recommendation["reasoning_returned"] else "no"))

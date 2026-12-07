@@ -100,6 +100,7 @@ def cmd_run(args):
                          **({"observation_max_chars": args.observation_max_chars} if args.observation_max_chars else {}),
                          **({"compact_after_chars": args.compact_after_chars} if args.compact_after_chars else {}),
                          **({"delegate": True} if args.delegate else {}),
+                         **({"echo_reasoning": True} if getattr(args, "echo_reasoning", False) else {}),
                          **(json.loads(args.agent_kwargs) if args.agent_kwargs else {})},
         "llm": args.llm,
         "source": args.source or ("Custom" if args.base_url else None),
@@ -185,6 +186,7 @@ def _add_run_args(r):
     r.add_argument("--observation-max-chars", type=int, help="Step 3: save outputs longer than this to a file, show a preview")
     r.add_argument("--compact-after-chars", type=int, help="Step 3: summarize older turns past this history size")
     r.add_argument("--delegate", action="store_true", help="Step 3: offer delegate(task) (tools protocol only)")
+    r.add_argument("--echo-reasoning", action="store_true", help="send reasoning text back with earlier function-call turns (some reasoning-model servers need it)")
     r.add_argument("--traces", action="store_true", help="Step 4: write a JSONL trace per task under the work dir")
     r.add_argument("--no-tool-retriever", action="store_true", help="disable A1's LLM-based resource retrieval")
     r.add_argument("--tasks-module", help="module:LIST of Task objects (default sable_eval.tasks:TASKS)")

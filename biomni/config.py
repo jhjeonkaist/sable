@@ -76,6 +76,8 @@ class BiomniConfig:
     delegate_max_turns: int = 16
     # Step 4: one JSONL trace per run under trace_dir.
     trace_dir: str | None = None
+    # OpenAI-compatible servers: send reasoning text back with earlier function-call turns.
+    echo_reasoning: bool = False
 
     # Data licensing settings
     commercial_mode: bool = False  # If True, excludes non-commercial datasets
@@ -128,6 +130,8 @@ class BiomniConfig:
             self.delegate = os.getenv("BIOMNI_DELEGATE").strip().lower() in ("1", "true", "yes", "on")
         if os.getenv("BIOMNI_DELEGATE_MAX_TURNS"):
             self.delegate_max_turns = int(os.getenv("BIOMNI_DELEGATE_MAX_TURNS"))
+        if os.getenv("BIOMNI_ECHO_REASONING"):
+            self.echo_reasoning = os.getenv("BIOMNI_ECHO_REASONING").strip().lower() in ("1", "true", "yes", "on")
         if os.getenv("BIOMNI_TRACE_DIR"):
             self.trace_dir = os.getenv("BIOMNI_TRACE_DIR")
         if os.getenv("BIOMNI_EXECUTOR"):

@@ -248,3 +248,26 @@ def test_tools_protocol_with_kernel_executor(tmp_path):
         agent.close()
     outs = [m.content for m in history(agent) if isinstance(m, ToolMessage)]
     assert "42" in outs[1] and final == "<solution>42</solution>"
+
+
+def test_echo_reasoning_payload():
+    from biomni.llm_compat import ChatOpenAIWithReasoning
+
+    msgs = [
+        HumanMessage(content="q"),
+        AIMessage(content="", tool_calls=[call("execute_code", 0, code="1")], additional_kwargs={"reasoning_content": "think"}),
+        ToolMessage(content="1", tool_call_id="c0"),
+    ]
+    off = ChatOpenAIWithReasoning(model="m", api_key="k", base_url="http://127.0.0.1:9/v1")
+    on = off.model_copy(update={"echo_reasoning": True})
+    assert "reasoning_content" not in off._get_request_payload(msgs)["messages"][1]
+    assert on._get_request_payload(msgs)["messages"][1]["reasoning_content"] == "think"
+
+
+def test_tool_turn_keeps_reasoning_for_echo(tmp_path):
+    agent = make(tmp_path, [
+        AIMessage(content="", tool_calls=[call("finish", 0, answer="ok")], additional_kwargs={"reasoning_content": "r"}),
+    ], echo_reasoning=True)
+    agent.go("q")
+    ai = [m for m in history(agent) if isinstance(m, AIMessage) and m.tool_calls][0]
+    assert ai.additional_kwargs.get("reasoning_content") == "r"
