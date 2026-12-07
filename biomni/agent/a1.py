@@ -55,15 +55,6 @@ CORRECTION_TEXT = (
     "Each response must include thinking process followed by either <execute> or <solution> tag. "
     "But there are no tags in the current response. Please follow the instruction, fix and regenerate the response again."
 )
-# An empty reply usually follows a one-line plan in the reasoning ("Need to call X and query Y.").
-# The generic correction talks about "the current response", which had nothing in it; this one
-# names the missing step instead.
-EMPTY_CORRECTION_TEXT = (
-    "Your last reply was empty: you planned the next step but did not write it. Write it now: "
-    "one <execute>...</execute> block with the Python code for that step (for example a call to a "
-    "tool function or a database query), or <solution>...</solution> if you already have the final answer."
-)
-REJECTED_STUB = "[Previous reply discarded: it had no valid <execute> or <solution> tag.]"
 REJECTED_STUB_RUNAWAY = "[Previous reply discarded: it ran on without a valid <execute> or <solution> tag.]"
 REJECTED_PREVIEW_CHARS = 300
 RUNAWAY_CHARS = 4000
@@ -2180,16 +2171,18 @@ Each library is listed with its description to help you understand its functiona
     # ---- loop guards (sable Step 3a) ------------------------------------------------
 
     def _handle_malformed_reply(self, state, msg: str, response) -> None:
-        """Replace a tag-less reply with a short stub, record it, and correct or stop.
+        """Record a tag-less reply, replace it with a stub if it ran away, and correct or stop.
 
         Upstream keeps the whole rejected reply in the history. When a reply ran away to the
         output cap, that text is what the next call reads, and the next call tends to run away
         too. Upstream's own stop after two parse errors never fires (it counts the correction
         in assistant messages, but the correction is a user message).
 
-        Only runaway replies (cut at the output cap, or very long) count toward the stop.
-        Short and empty replies are corrected and retried: on the first real-model run they
-        were the common case and usually recovered.
+        Only runaway replies (cut at the output cap, or very long) are replaced by a stub and
+        count toward the stop. Short and empty replies stay in the history unchanged and get the
+        upstream correction, exactly as without the guard: on the real-model runs, replacing
+        them with a stub (or sending a different correction) made the model repeat empty replies
+        in long streaks, while unguarded runs recovered (see the guards4 eval record).
         """
         meta = getattr(response, "response_metadata", None) or {}
         usage = getattr(response, "usage_metadata", None) or {}
@@ -2226,10 +2219,9 @@ Each library is listed with its description to help you understand its functiona
             f"tool_calls={[t['name'] for t in record['tool_calls']]}"
         )
 
-        preview = msg.strip()[:REJECTED_PREVIEW_CHARS]
-        head = REJECTED_STUB_RUNAWAY if runaway else REJECTED_STUB
-        stub = head + (f" It began:\n{preview}" if preview else " It was empty.")
-        state["messages"][-1] = AIMessage(content=stub)
+        if runaway:
+            preview = msg.strip()[:REJECTED_PREVIEW_CHARS]
+            state["messages"][-1] = AIMessage(content=f"{REJECTED_STUB_RUNAWAY} It began:\n{preview}")
 
         streak = 0
         if runaway:
@@ -2257,8 +2249,7 @@ Each library is listed with its description to help you understand its functiona
             )
             state["next_step"] = "end"
         else:
-            text = EMPTY_CORRECTION_TEXT if not msg.strip() else CORRECTION_TEXT
-            state["messages"].append(HumanMessage(content=text))
+            state["messages"].append(HumanMessage(content=CORRECTION_TEXT))
             state["next_step"] = "generate"
 
     # ---- executor (sable Step 2) ------------------------------------------------------

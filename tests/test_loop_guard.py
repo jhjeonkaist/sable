@@ -5,7 +5,7 @@ from typing import Any
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
-from biomni.agent.a1 import CORRECTION_TEXT, EMPTY_CORRECTION_TEXT, REJECTED_STUB, REJECTED_STUB_RUNAWAY
+from biomni.agent.a1 import CORRECTION_TEXT, REJECTED_STUB_RUNAWAY
 
 KW = dict(llm="fake", source="Custom", base_url="http://127.0.0.1:9/v1", api_key="x",
           use_tool_retriever=False, expected_data_lake_files=[])
@@ -94,10 +94,15 @@ def test_guard_counts_only_consecutive_replies(tmp_path):
     assert len(agent.rejected_replies) == 4
 
 
-def test_empty_reply_stub(tmp_path):
-    agent = make(tmp_path, ["", "<solution>ok</solution>"], loop_guard=True)
-    agent.go("q")
-    assert any(str(m.content) == REJECTED_STUB + " It was empty." for m in history(agent))
+def test_short_and_empty_replies_stay_unchanged_like_unguarded(tmp_path):
+    agent = make(tmp_path, ["", "plain prose", "<solution>ok</solution>"], loop_guard=True)
+    _, final = agent.go("q")
+    assert "ok" in final
+    msgs = history(agent)
+    assert not any(str(m.content).startswith("[Previous reply discarded") for m in msgs)
+    assert any(isinstance(m, AIMessage) and str(m.content) == "plain prose" for m in msgs)
+    corrections = [m for m in msgs if isinstance(m, HumanMessage) and m.content == CORRECTION_TEXT]
+    assert len(corrections) == 2 and len(agent.rejected_replies) == 2
 
 
 def test_rejected_replies_reset_each_run(tmp_path):
@@ -181,10 +186,3 @@ def test_rejected_record_includes_native_tool_calls(tmp_path):
     r = agent.rejected_replies[0]
     assert r["chars"] == 0 and r["tool_calls"] == [{"name": "lookup_spec", "args": "{'protocol': 'P-A'}"}]
 
-
-def test_empty_reply_gets_the_empty_correction(tmp_path):
-    agent = make(tmp_path, ["", "plain prose", "<solution>ok</solution>"], loop_guard=True)
-    _, final = agent.go("q")
-    assert "ok" in final
-    corrections = [m.content for m in history(agent) if isinstance(m, HumanMessage) and m.content in (CORRECTION_TEXT, EMPTY_CORRECTION_TEXT)]
-    assert corrections == [EMPTY_CORRECTION_TEXT, CORRECTION_TEXT]
