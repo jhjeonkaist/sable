@@ -58,7 +58,7 @@ Disk space may be limited. Install with `pip install --no-cache-dir ...` and don
 | 0 Eval harness | Done | `python -m sable_eval` |
 | 1 Skills, progressive disclosure | Done, default off. System prompt 181,562 → 29,241 chars. | `tool_selection="skills"` / `BIOMNI_TOOL_SELECTION=skills` |
 | 2 Executor isolation | Done, default off. Per-agent kernel, real timeouts, credential scrubbing. | `executor="kernel"` / `BIOMNI_EXECUTOR=kernel` |
-| 3a Loop guards | Done, default off. Output cap, rejected-reply stubs and records, stop after consecutive malformed replies. Not yet measured. | `loop_guard=True`, `max_output_tokens=N` / `BIOMNI_LOOP_GUARD`, `BIOMNI_MAX_OUTPUT_TOKENS` / `--loop-guard`, `--max-output-tokens` |
+| 3a Loop guards | Done, default off. Output cap, rejected-reply stubs and records (with reasoning text), stop only after consecutive runaway replies. First measurement cost two tasks; rule revised, rerun pending. | `loop_guard=True`, `max_output_tokens=N` / `BIOMNI_LOOP_GUARD`, `BIOMNI_MAX_OUTPUT_TOKENS` / `--loop-guard`, `--max-output-tokens` |
 | 3 Loop modernization (rest) | Next after 3a is measured: `action_protocol="tools"`. Then maybe a smaller skills catalog. Compaction and `delegate` deferred. | — |
 | 4 Traces for self-improvement | Not started. | — |
 
@@ -70,22 +70,25 @@ Also added: `chat_compat=True` / `BIOMNI_CHAT_COMPAT=1` / `--chat-compat` for st
 
 **First real-model comparison (2026-12-06/07, Inkling 2 Mini, `--chat-compat`, low reasoning effort, retriever on):** skills 20/20, legacy 16/20, kernel check 3/3. Skills is faster (136 s vs 211 s per task) but uses about twice the input tokens. Runaway generation to the 8,192-token cap caused 3 of 4 failures and 80% of generation time. Results, failure analysis and a proposed Step 3 order: `docs/sable/evals/2026-12-06-inkling-2-mini.md`. Step 3 waits for the user's decision.
 
-## Next job: measure Step 3a (loop guards) on the local model
+## Next job: rerun Step 3a with the revised stop rule, and explain the empty replies
 
-The first comparison is done (`docs/sable/evals/2026-12-06-inkling-2-mini.md`; the smoke-test record explains the server settings). The user chose Step 3a first. Now measure it.
+Read `docs/sable/evals/2026-12-07-inkling-2-mini-guards.md` first. Two changes since that run:
+- The guard now stops only after `max_consecutive_runaway` (default 2) **runaway** replies (cut at the output cap, or 4,000+ characters). Empty and short replies are corrected and retried, as unguarded runs do.
+- Rejected replies now record the model's **reasoning text** (`reasoning_tail`, `reasoning_chars`, `reasoning_has_tag`), because `get_llm(source="Custom")` keeps `reasoning_content`. Eval results add `rejected_reasoning_has_tag` and `rejected_runaway` per task.
 
-1. **Server.** Rule 5: ask the user before starting the test server. Same settings as before: `llama-server -m <Inkling-2-Mini Q4_K gguf> --jinja -ngl 99 -c 65536 -np 1 --host 127.0.0.1 --port 8090 --reasoning-effort low`. Another service may use port 8080; the two together don't fit in memory.
-2. **Runs** (core subset; same harness settings as the first comparison plus the guards). `--max-output-tokens 2048` because no useful call in the first comparison exceeded 2,000 tokens:
+1. **Server.** If the 8090 test server is still up, use it. Otherwise ask before starting it (rule 5; command in the guards record).
+2. **Runs** (same settings as the guard run):
    ```bash
    export LOCAL_KEY=none
    CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
    COMMON="--llm local --base-url http://localhost:8090/v1 --api-key-env LOCAL_KEY --chat-compat --timeout 3600 --max-llm-calls 12 --jobs 1 --tasks $CORE --loop-guard --max-output-tokens 2048"
-   python -m sable_eval run $COMMON --tool-selection skills --label skills-guard --workdir ~/sable_runs/skills-guard --out results/skills-guard.json
-   python -m sable_eval run $COMMON --tool-selection legacy --label legacy-guard --workdir ~/sable_runs/legacy-guard --out results/legacy-guard.json
+   python -m sable_eval run $COMMON --tool-selection skills --label skills-guard2 --workdir ~/sable_runs/skills-guard2 --out results/skills-guard2.json
+   python -m sable_eval run $COMMON --tool-selection legacy --label legacy-guard2 --workdir ~/sable_runs/legacy-guard2 --out results/legacy-guard2.json
    ```
-   Then, if time allows, the four legacy failures from the first comparison: `--tasks t07_maint_diff,t09_operator_fails,t11_alias_tool,t18_missing_metric`, legacy, with the guards.
-3. **Compare** each against its unguarded run from the first comparison (`docs/sable/evals/2026-12-06-inkling-2-mini-skills-inproc.json`, `...-legacy.json`). Report: pass counts, minutes per task, `capped_calls`, `rejected_replies`, and what the `rejected_samples` show (empty? reasoning only? prose without tags?). That last point decides whether `action_protocol="tools"` is worth doing next.
-4. **Record** in `docs/sable/evals/2026-MM-DD-inkling-2-mini-guards.md` plus the JSON reports; add a line to MIGRATION.md §4; commit and push **after each run**, not at the end. If you have to stop for a decision, put a one-line `Status:` at the top of the record, push, and stop.
+3. **Answer one question from the rejected replies:** when content is empty, is the answer sitting in the reasoning? Count `reasoning_has_tag` over all rejected replies and quote two or three `reasoning_tail` samples.
+   - Mostly **yes** (the model wrote `<execute>` inside its reasoning and left content empty): the next change is a reasoning fallback (use the last complete tag block from the reasoning when content has none), opt-in, then measure.
+   - Mostly **no** (reasoning just stops): try a different correction message for empty replies, then consider `action_protocol="tools"`.
+4. **Record** in `docs/sable/evals/2026-MM-DD-inkling-2-mini-guards2.md` plus JSON reports; MIGRATION.md §4 line; commit and push after each run. Ask the user before stopping the 8090 server when done.
 
 ## What the numbers decide
 

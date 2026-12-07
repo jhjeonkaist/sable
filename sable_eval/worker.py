@@ -170,8 +170,11 @@ def main(argv=None):
         rejected = list(getattr(agent, "rejected_replies", []) or [])
         result["rejected_replies"] = len(rejected)
         result["rejected_samples"] = [
-            {k: (v[:200] if isinstance(v, str) else v) for k, v in r.items()} for r in rejected[:3]
+            {k: (v[-300:] if k == "reasoning_tail" else v[:200]) if isinstance(v, str) else v for k, v in r.items()}
+            for r in rejected[:5]
         ]
+        result["rejected_reasoning_has_tag"] = sum(1 for r in rejected if r.get("reasoning_has_tag"))
+        result["rejected_runaway"] = sum(1 for r in rejected if r.get("runaway"))
     except BudgetExceeded as e:
         result["error"] = f"budget: {e}"
     except Exception as e:  # noqa: BLE001 - every failure is a result

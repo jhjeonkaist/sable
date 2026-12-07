@@ -259,6 +259,9 @@ def get_llm(
             )
         # Custom LLM serving such as SGLang. Must expose an openai compatible API.
         assert base_url is not None, "base_url must be provided for customly served LLMs"
+        # sable: same as ChatOpenAI, but keeps reasoning_content from reasoning models.
+        from biomni.llm_compat import ChatOpenAIWithReasoning as ChatOpenAI  # noqa: F811
+
         llm = ChatOpenAI(
             model=model,
             temperature=temperature,

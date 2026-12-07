@@ -56,7 +56,10 @@ CORRECTION_TEXT = (
     "But there are no tags in the current response. Please follow the instruction, fix and regenerate the response again."
 )
 REJECTED_STUB = "[Previous reply discarded: it had no valid <execute> or <solution> tag.]"
+REJECTED_STUB_RUNAWAY = "[Previous reply discarded: it ran on without a valid <execute> or <solution> tag.]"
 REJECTED_PREVIEW_CHARS = 300
+RUNAWAY_CHARS = 4000
+TAG_BLOCK_RE = re.compile(r"<execute>.*?</execute>|<solution>.*?</solution>", re.DOTALL)
 
 
 def compat_messages(messages: list) -> list:
@@ -117,7 +120,7 @@ class A1:
         chat_compat: bool | None = None,
         max_output_tokens: int | None = None,
         loop_guard: bool | None = None,
-        max_consecutive_malformed: int | None = None,
+        max_consecutive_runaway: int | None = None,
     ):
         """Initialize the biomni agent.
 
@@ -146,11 +149,13 @@ class A1:
             max_output_tokens: Per-call output cap. None keeps the provider default (8,192 for most
                 sources). With reasoning models the cap includes reasoning tokens.
             loop_guard: Guard the loop against runaway and repeated malformed replies. A reply without
-                a valid <execute> or <solution> tag is kept in the history only as a short stub, recorded
-                in self.rejected_replies, and the run ends after max_consecutive_malformed such replies in
-                a row. Default False.
-            max_consecutive_malformed: Consecutive malformed replies that end the run when loop_guard
-                is on. Default 3.
+                a valid <execute> or <solution> tag is kept in the history only as a short stub and
+                recorded in self.rejected_replies (with the model's reasoning text when the server
+                returns it). The run ends after max_consecutive_runaway runaway replies in a row (cut at
+                the output cap, or very long); short or empty replies are corrected and not counted.
+                Default False.
+            max_consecutive_runaway: Consecutive runaway replies that end the run when loop_guard is
+                on. Default 2.
 
         """
         # Use default_config values for unspecified parameters
@@ -326,9 +331,9 @@ class A1:
         if loop_guard is None:
             loop_guard = bool(getattr(default_config, "loop_guard", False))
         self.loop_guard = bool(loop_guard)
-        if max_consecutive_malformed is None:
-            max_consecutive_malformed = getattr(default_config, "max_consecutive_malformed", 3) or 3
-        self.max_consecutive_malformed = max(1, int(max_consecutive_malformed))
+        if max_consecutive_runaway is None:
+            max_consecutive_runaway = getattr(default_config, "max_consecutive_runaway", 2) or 2
+        self.max_consecutive_runaway = max(1, int(max_consecutive_runaway))
         self.rejected_replies: list[dict] = []
 
         self.configure()
@@ -2172,42 +2177,62 @@ Each library is listed with its description to help you understand its functiona
         Upstream keeps the whole rejected reply in the history. When a reply ran away to the
         output cap, that text is what the next call reads, and the next call tends to run away
         too. Upstream's own stop after two parse errors never fires (it counts the correction
-        in assistant messages, but the correction is a user message), so a run can spend its
-        whole budget on corrections. This counts consecutive malformed replies instead.
+        in assistant messages, but the correction is a user message).
+
+        Only runaway replies (cut at the output cap, or very long) count toward the stop.
+        Short and empty replies are corrected and retried: on the first real-model run they
+        were the common case and usually recovered.
         """
         meta = getattr(response, "response_metadata", None) or {}
         usage = getattr(response, "usage_metadata", None) or {}
+        extra = getattr(response, "additional_kwargs", None) or {}
+        reasoning = extra.get("reasoning_content") or ""
+        finish = meta.get("finish_reason") or meta.get("stop_reason")
+        runaway = finish in ("length", "max_tokens") or len(msg) >= RUNAWAY_CHARS
         record = {
             "chars": len(msg),
             "preview": msg[:REJECTED_PREVIEW_CHARS],
-            "finish_reason": meta.get("finish_reason") or meta.get("stop_reason"),
+            "finish_reason": finish,
+            "runaway": runaway,
             "output_tokens": usage.get("output_tokens"),
             "reasoning_tokens": (usage.get("output_token_details") or {}).get("reasoning"),
+            "reasoning_chars": len(reasoning),
+            "reasoning_tail": reasoning[-REJECTED_PREVIEW_CHARS:],
+            "reasoning_has_tag": bool(TAG_BLOCK_RE.search(reasoning)),
         }
         self.rejected_replies.append(record)
         print(
-            f"Rejected reply without a valid tag: {record['chars']} chars, "
-            f"finish_reason={record['finish_reason']}, output_tokens={record['output_tokens']}"
+            f"Rejected reply without a valid tag: {record['chars']} chars, finish_reason={finish}, "
+            f"output_tokens={record['output_tokens']}, reasoning_chars={record['reasoning_chars']}, "
+            f"reasoning_has_tag={record['reasoning_has_tag']}, runaway={runaway}"
         )
 
         preview = msg.strip()[:REJECTED_PREVIEW_CHARS]
-        stub = REJECTED_STUB + (f" It began:\n{preview}" if preview else " It was empty.")
+        head = REJECTED_STUB_RUNAWAY if runaway else REJECTED_STUB
+        stub = head + (f" It began:\n{preview}" if preview else " It was empty.")
         state["messages"][-1] = AIMessage(content=stub)
 
-        streak = 1
-        msgs = state["messages"]
-        i = len(msgs) - 2
-        while i >= 1 and isinstance(msgs[i], HumanMessage) and str(msgs[i].content).startswith(CORRECTION_TEXT[:40]) \
-                and isinstance(msgs[i - 1], AIMessage) and str(msgs[i - 1].content).startswith(REJECTED_STUB):
-            streak += 1
-            i -= 2
+        streak = 0
+        if runaway:
+            streak = 1
+            msgs = state["messages"]
+            i = len(msgs) - 2
+            while (
+                i >= 1
+                and isinstance(msgs[i], HumanMessage)
+                and str(msgs[i].content).startswith(CORRECTION_TEXT[:40])
+                and isinstance(msgs[i - 1], AIMessage)
+                and str(msgs[i - 1].content).startswith(REJECTED_STUB_RUNAWAY)
+            ):
+                streak += 1
+                i -= 2
 
-        if streak >= self.max_consecutive_malformed:
-            print(f"Stopping after {streak} consecutive replies without a valid tag")
+        if runaway and streak >= self.max_consecutive_runaway:
+            print("Stopping after consecutive runaway replies without a valid tag")
             state["messages"].append(
                 AIMessage(
                     # No digits here: the eval's answer extraction would read them as the answer.
-                    content="Execution terminated after repeated replies without a valid "
+                    content="Execution terminated after repeated runaway replies without a valid "
                     "<execute> or <solution> tag."
                 )
             )
