@@ -55,6 +55,8 @@ Per-task results record: pass/fail and why, the answer, LLM calls, input/output 
 
 ## Running on your own endpoint, step by step
 
+Short version with vLLM server flags and a checklist for your own agent: [docs/sable/QUICKSTART-VLLM.md](../docs/sable/QUICKSTART-VLLM.md).
+
 A checklist for one session against a model you serve yourself (any OpenAI-compatible `/v1/chat/completions`). It needs no internet beyond the endpoint and the package index, and no data lake. The matrix below takes roughly one to three hours of unattended running, depending on the model's speed; everything after step 3 can run while you do other work.
 
 **1. Install** (Python 3.11 or newer; a few hundred MB):

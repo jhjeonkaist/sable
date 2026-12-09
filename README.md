@@ -27,6 +27,10 @@ The work happens in steps, each with its own commits and acceptance checks. See 
 - [x] Step 3: loop modernization (`action_protocol="tools"`, long outputs to files, compaction, `delegate`; all off by default; real-model measurement pending)
 - [x] Step 4: JSONL run traces for self-improvement loops (`trace_dir`, off by default)
 
+## Trying it on your own endpoint
+
+[docs/sable/QUICKSTART-VLLM.md](docs/sable/QUICKSTART-VLLM.md): one session with a vLLM (or other OpenAI-compatible) endpoint. Probe the endpoint, run the eval matrix in the background, and try each option on your own `A1` subclass while it runs.
+
 ## Porting an existing A1 subclass
 
 If you maintain an `A1` subclass in another codebase, give your coding agent [skills/port-to-sable/SKILL.md](skills/port-to-sable/SKILL.md). It walks through applying each step to a downstream subclass and checking for regressions.
