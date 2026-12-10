@@ -2,8 +2,8 @@
 
 An offline evaluation harness for Biomni `A1` and anything that keeps its interface. It is Step 0 of the sable migration: measure first, then change one thing at a time.
 
-- **20 tasks** over a deterministic fixture (a SQLite database plus two CSVs, generated from a fixed seed). No data lake, no network beyond the LLM endpoint.
-- **Six categories:** `basic`, `sql` (history questions), `tool` (custom tools registered through `add_tool`), `knowhow` (rules that exist only in a know-how document), `multistep`, `robust` (wrong premises, missing data).
+- **23 tasks** over a deterministic fixture (a SQLite database plus two CSVs, generated from a fixed seed). No data lake, no network beyond the LLM endpoint.
+- **Seven categories:** `basic`, `sql` (history questions), `tool` (custom tools registered through `add_tool`), `knowhow` (rules that exist only in a know-how document), `judgment` (know-how with a procedure that fits only one kind of question: running it blindly gives wrong answers), `multistep`, `robust` (wrong premises, missing data).
 - **Ground truth is computed** from the fixture, so answers can't drift from the data. A test drives every task with an oracle to prove each one is solvable.
 - **One process per task.** A1's REPL namespace is module-global; separate processes stop it leaking between tasks and let a timeout actually kill a task.
 - **Any OpenAI-compatible endpoint** (vLLM, SGLang, llama.cpp `llama-server`, a gateway in front of GLM or Kimi), or any provider Biomni supports.
@@ -37,6 +37,7 @@ Useful options:
 | `--loop-guard` | Step 3a loop guards: record tag-less replies (with the model's reasoning); shorten runaway ones and stop after consecutive runaway replies |
 | `--logprobs` | Ask the server for per-token logprobs; rejected replies then record the raw generated tokens |
 | `--action-protocol tools` | Step 3: native function calls (`execute_code`, `load_skill`, `finish`) instead of tags |
+| `--knowhow-mode MODE` | Skills mode: know-how in the prompt (`prompt`, default), as reference notes (`reference`), or as skills (`skills`) |
 | `--tool-choice required` | With the tools protocol: force a function call every turn |
 | `--echo-reasoning` | Send the model's reasoning back with its earlier function-call turns (some reasoning-model servers need it) |
 | `--observation-max-chars N` | Step 3: save outputs longer than N characters to a file and show a preview |
@@ -57,7 +58,7 @@ Per-task results record: pass/fail and why, the answer, LLM calls, input/output 
 
 Short version with vLLM server flags and a checklist for your own agent: [docs/sable/QUICKSTART-VLLM.md](../docs/sable/QUICKSTART-VLLM.md).
 
-A checklist for one session against a model you serve yourself (any OpenAI-compatible `/v1/chat/completions`). It needs no internet beyond the endpoint and the package index, and no data lake. The matrix below takes roughly one to three hours of unattended running, depending on the model's speed; everything after step 3 can run while you do other work.
+A checklist for one session against a model you serve yourself (any OpenAI-compatible `/v1/chat/completions`). It needs no internet beyond the endpoint and the package index, and no data lake. The matrix below takes roughly two to four hours of unattended running, depending on the model's speed; everything after step 3 can run while you do other work.
 
 **1. Install** (Python 3.11 or newer; a few hundred MB):
 
@@ -92,14 +93,14 @@ Both should pass. If a run fails with an HTTP error, read `runs/smoke*/t01_prime
 **4. The matrix** (unattended; one report per configuration, then a summary):
 
 ```bash
-CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
+CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table,t21_judgment_protocol_mean,t22_judgment_review,t23_judgment_instrument_mean
 python -m sable_eval matrix $COMMON --tasks $CORE --jobs 3 --traces \
-  --configs legacy,skills,legacy-tools,skills-tools,skills-tools-required,skills-tools-full \
+  --configs legacy,skills,skills-notes,legacy-tools,skills-tools,skills-tools-notes,skills-tools-full \
   --out-dir results/matrix --resume
 ```
 
-- Drop `--tasks $CORE` to run all 20 tasks if time allows; add `skills-kernel` or `skills-tools-kernel` to check the kernel executor.
-- Leave out `skills-tools-required` if the probe said `required` is not supported.
+- Drop `--tasks $CORE` to run all 23 tasks if time allows; add `skills-kernel` or `skills-tools-kernel` to check the kernel executor.
+- Add `skills-tools-required` if the probe said `required` is supported, and `skills-khskills` to see the first Step 1 behaviour (know-how as skills).
 - `--jobs 3` runs three tasks at a time; use 1 if the endpoint serves one request at a time.
 - `--resume` skips configurations that already have a report, so you can stop and start again.
 
@@ -108,7 +109,9 @@ Presets (`sable_eval/matrix.py`):
 | Preset | Configuration |
 |---|---|
 | `legacy` | upstream A1: all tools and know-how in the prompt, XML tags |
-| `skills` | Step 1: skill catalog, `load_skill` |
+| `skills` | Step 1: tools as skills (`load_skill`), know-how in the prompt as upstream |
+| `skills-notes`, `skills-tools-notes` | as above, know-how as reference notes read with `read_note` |
+| `skills-khskills`, `skills-tools-khskills` | as above, know-how as skills (the first Step 1 behaviour) |
 | `legacy-tools`, `skills-tools` | Step 3: native function calls instead of tags |
 | `skills-tools-required` | as above, a function call forced every turn |
 | `skills-tools-full` | as `skills-tools`, plus long outputs to files (8,000 chars), compaction (60,000 chars) and `delegate` |
@@ -116,7 +119,7 @@ Presets (`sable_eval/matrix.py`):
 
 **5. What to look at** (`results/matrix/summary.md`):
 
-- Pass count per configuration and per category. Each failed cell gives the reason class (`budget`, `timeout`, an exception, or `wrong` for a wrong answer) and the LLM calls used.
+- Pass count per configuration and per category; `judgment` shows whether know-how is applied with judgment or run as a script. Each failed cell gives the reason class (`budget`, `timeout`, an exception, or `wrong` for a wrong answer) and the LLM calls used.
 - `malformed` and `rejected` per task: replies the agent had to send back. Near zero means the protocol suits the model.
 - Mean seconds, calls and tokens per task.
 - For a failure, `runs/.../<task>.log` and, with `--traces`, the JSONL trace under the task's work directory.

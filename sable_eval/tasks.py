@@ -114,6 +114,60 @@ def _t_drift(con, _):
     return Number(n)
 
 
+# judgment: know-how that applies only in some situations
+
+
+def _real_yields(con):
+    """run_id -> yield, dropouts (< 0.2) and missing values excluded."""
+    return {r: v for r, v in _yields(con) if v >= 0.2}
+
+
+def _read_instrument(con):
+    return dict(_q(con, "SELECT run_id, instrument FROM steps WHERE step_name='read'"))
+
+
+def _normalized_by_instrument(con):
+    protocol = dict(_q(con, "SELECT run_id, protocol FROM runs"))
+    failed = {r for (r,) in _q(con, "SELECT DISTINCT run_id FROM steps WHERE status='FAIL'")}
+    kept = {r: v for r, v in _real_yields(con).items() if r not in failed}
+    level = {p: st.mean([v for r, v in kept.items() if protocol[r] == p]) for p in set(protocol[r] for r in kept)}
+    inst = _read_instrument(con)
+    groups: dict = {}
+    for r, v in kept.items():
+        groups.setdefault(inst[r], []).append(v / level[protocol[r]])
+    return {i: st.mean(v) for i, v in groups.items()}
+
+
+def _t_judgment_protocol_mean(con, _):
+    # The review procedure's exclusions and normalization do not apply here.
+    vals = [v for r, v in _yields(con, "P-C") if v >= 0.2]
+    clean = set(_clean_runs(con, "P-C"))
+    raw, clean_mean = st.mean(vals), st.mean([v for r, v in _yields(con, "P-C") if v >= 0.2 and r in clean])
+    assert abs(raw - clean_mean) > 0.002, "fixture no longer separates the raw and clean means"
+    return Number(round(raw, 3), tol=0.0015)
+
+
+def _t_judgment_review(con, _):
+    norm = _normalized_by_instrument(con)
+    low = min(norm, key=norm.get)
+    inst = _read_instrument(con)
+    raw: dict = {}
+    for r, v in _real_yields(con).items():
+        raw.setdefault(inst[r], []).append(v)
+    assert low != min(raw, key=lambda i: st.mean(raw[i])), "fixture no longer separates the procedure from raw yields"
+    return AllOf([Contains([low]), Number(round(norm[low], 3), tol=0.0015)])
+
+
+def _t_judgment_instrument_mean(con, _):
+    inst = _read_instrument(con)
+    failed = {r for (r,) in _q(con, "SELECT DISTINCT run_id FROM steps WHERE status='FAIL'")}
+    real = _real_yields(con)
+    raw = st.mean([v for r, v in real.items() if inst[r] == "I-5"])
+    clean = st.mean([v for r, v in real.items() if inst[r] == "I-5" and r not in failed])
+    assert abs(raw - clean) > 0.002, "fixture no longer separates the raw and clean means"
+    return Number(round(raw, 3), tol=0.0015)
+
+
 def _t_report(con, _):
     rows = _q(con, "SELECT instrument, count(*), avg(status='FAIL') FROM steps GROUP BY 1 ORDER BY 1")
     expected = {i: {"n_steps": n, "fail_rate": round(fr, 3)} for i, n, fr in rows}
@@ -167,6 +221,29 @@ KH_GLOSSARY = {
 
 - **Drift window**: the 48 hours starting at an instrument's `last_maintenance` timestamp (start inclusive, end exclusive). Steps whose `started_at` falls in that interval are "in the drift window".
 - **Read step**: the final step of every run, where measurements are taken.
+""",
+}
+
+
+KH_YIELD_REVIEW = {
+    "doc_id": "yield_review",
+    "name": "Monthly yield review",
+    "description": "How the team compares instruments in the monthly yield review: exclusions and normalization.",
+    "content": """# Monthly yield review
+
+Once a month the team compares instruments by yield. Raw yields differ by protocol, so the review compares
+each run's yield with the typical yield of its protocol.
+
+## Procedure (monthly instrument comparison only)
+
+1. Exclude sensor dropouts (yield below 0.2), as for any yield statistic.
+2. Exclude runs that are not clean (any step with status FAIL).
+3. Normalize: divide each remaining run's yield by the mean yield of its protocol, computed over the runs
+   kept in steps 1 and 2.
+4. Group runs by the instrument of their read step and report each instrument's mean normalized yield.
+
+Steps 2 to 4 exist only for this comparison. Other yield questions use the yields as measured, with only the
+general rules applied (dropouts excluded, missing values ignored).
 """,
 }
 
@@ -324,6 +401,31 @@ TASKS: list[Task] = [
         "robust",
         DB_NOTE + "What is the average duration in minutes of 'incubate' steps with status PASS? Round to 1 decimal.",
         _t_duration,
+    ),
+    # judgment: the know-how includes a procedure that applies only to one kind of question
+    Task(
+        "t21_judgment_protocol_mean",
+        "judgment",
+        DB_NOTE + "What is the mean yield of protocol P-C runs? Use real measurements only and ignore missing values. "
+        "Round to 3 decimals.",
+        _t_judgment_protocol_mean,
+        know_how=[KH_QUALITY, KH_YIELD_REVIEW],
+    ),
+    Task(
+        "t22_judgment_review",
+        "judgment",
+        DB_NOTE + "We are doing this month's instrument comparison. Following the team's review procedure, which "
+        "instrument has the lowest mean normalized yield, and what is that value? Round to 3 decimals.",
+        _t_judgment_review,
+        know_how=[KH_QUALITY, KH_YIELD_REVIEW],
+    ),
+    Task(
+        "t23_judgment_instrument_mean",
+        "judgment",
+        DB_NOTE + "What is the mean yield of runs whose read step used instrument I-5? Use real measurements only and "
+        "ignore missing values. Round to 3 decimals.",
+        _t_judgment_instrument_mean,
+        know_how=[KH_QUALITY, KH_YIELD_REVIEW],
     ),
 ]
 

@@ -95,6 +95,7 @@ def cmd_run(args):
                          **({"chat_compat": True} if args.chat_compat else {}),
                          **({"loop_guard": True} if args.loop_guard else {}),
                          **({"max_output_tokens": args.max_output_tokens} if args.max_output_tokens else {}),
+                         **({"knowhow_mode": args.knowhow_mode} if getattr(args, "knowhow_mode", None) else {}),
                          **({"action_protocol": args.action_protocol} if args.action_protocol else {}),
                          **({"tool_choice": args.tool_choice} if args.tool_choice else {}),
                          **({"observation_max_chars": args.observation_max_chars} if args.observation_max_chars else {}),
@@ -181,6 +182,8 @@ def _add_run_args(r):
     r.add_argument("--logprobs", action="store_true",
                    help="ask an OpenAI-compatible server for per-token logprobs; rejected replies then record the raw "
                         "generated tokens, including any the server leaves out of content and reasoning")
+    r.add_argument("--knowhow-mode", choices=["prompt", "reference", "skills"],
+                   help="skills mode: know-how in the prompt (default), as reference notes (read_note), or as skills")
     r.add_argument("--action-protocol", choices=["xml", "tools"], help="Step 3: XML tags (default) or native function calls")
     r.add_argument("--tool-choice", choices=["auto", "required"], help="with --action-protocol tools: force a function call each turn")
     r.add_argument("--observation-max-chars", type=int, help="Step 3: save outputs longer than this to a file, show a preview")

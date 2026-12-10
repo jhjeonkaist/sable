@@ -210,3 +210,22 @@ def test_matrix_runs_presets_and_writes_summary(tmp_path, db):
     # --resume skips existing reports
     proc = subprocess.run(cmd + ["--resume"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
     assert proc.returncode == 0 and proc.stdout.count("skipped") == 2, proc.stdout + proc.stderr
+
+
+def test_judgment_tasks_with_each_knowhow_mode(tmp_path, db):
+    script = {k: v for k, v in _oracle_script(db).items() if k.startswith("t2") and "judgment" in k}
+    assert len(script) == 3
+    for mode in ("prompt", "reference", "skills"):
+        (tmp_path / mode).mkdir()
+        report = _run_cli(tmp_path / mode, script, "--tool-selection", "skills", "--knowhow-mode", mode)
+        assert report["meta"]["agent_kwargs"]["knowhow_mode"] == mode
+        assert all(r["passed"] for r in report["results"]), report["results"]
+
+
+def test_judgment_tasks_reject_blindly_followed_procedure(db):
+    con, paths = db
+    # what an agent that runs the review procedure for every yield question would answer
+    blind = {"t21_judgment_protocol_mean": "0.837", "t23_judgment_instrument_mean": "0.800", "t22_judgment_review": "I-1 0.765"}
+    for tid, answer in blind.items():
+        ok, _ = TASKS_BY_ID[tid].truth(con, paths)(answer, Path("."))
+        assert not ok, tid

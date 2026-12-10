@@ -23,6 +23,10 @@ PRESETS: dict[str, dict] = {
     "legacy-tools": {"tool_selection": "legacy", "action_protocol": "tools"},
     "skills-tools": {"tool_selection": "skills", "action_protocol": "tools"},
     "skills-tools-required": {"tool_selection": "skills", "action_protocol": "tools", "tool_choice": "required"},
+    "skills-tools-notes": {"tool_selection": "skills", "action_protocol": "tools", "knowhow_mode": "reference"},
+    "skills-tools-khskills": {"tool_selection": "skills", "action_protocol": "tools", "knowhow_mode": "skills"},
+    "skills-notes": {"tool_selection": "skills", "knowhow_mode": "reference"},
+    "skills-khskills": {"tool_selection": "skills", "knowhow_mode": "skills"},
     "skills-tools-full": {
         "tool_selection": "skills",
         "action_protocol": "tools",
