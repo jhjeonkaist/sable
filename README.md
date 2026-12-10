@@ -35,6 +35,9 @@ The work happens in steps, each with its own commits and acceptance checks. See 
 
 ## Porting an existing A1 subclass
 
+To measure sable's options on your own subclass first, point a coding agent at [docs/sable/MEASURE-YOUR-AGENT.md](docs/sable/MEASURE-YOUR-AGENT.md): it compares configurations on a few real questions and summarizes where time goes (`python -m sable_eval traces`).
+
+
 If you maintain an `A1` subclass in another codebase, give your coding agent [skills/port-to-sable/SKILL.md](skills/port-to-sable/SKILL.md). It walks through applying each step to a downstream subclass and checking for regressions.
 
 ## Persona

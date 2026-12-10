@@ -32,11 +32,12 @@ Reply in **Korean**. Code, comments, docs and commit messages in this repository
 | `biomni/skills/` | Step 1: Agent Skills registry, SKILL.md parsing, converter (tool modules and know-how to skills). |
 | `biomni/exec/` | Step 2: `Executor` interface, `InProcessExecutor`, `KernelExecutor` (IPython kernel per agent), `kernel_helpers` (runs inside the kernel). |
 | `biomni/config.py` | `BiomniConfig`, including `tool_selection`, `skills_dirs`, `executor` and their `BIOMNI_*` env vars. |
-| `sable_eval/` | Step 0: offline eval harness (23 tasks, deterministic fixtures, subprocess per task, compare), `probe` (endpoint capabilities) and `matrix` (several configurations, one summary). See its README. |
-| `tests/test_sable_eval.py`, `tests/test_skills.py`, `tests/test_executor.py`, `tests/test_chat_compat.py`, `tests/test_loop_guard.py`, `tests/test_tools_protocol.py`, `tests/test_probe.py` | sable tests. No API key or network needed (scripted fake LLM). |
+| `sable_eval/` | Step 0: offline eval harness (23 tasks, deterministic fixtures, subprocess per task, compare), `probe` (endpoint capabilities), `matrix` (several configurations, one summary) and `traces` (where time goes, from run traces). See its README. |
+| `tests/test_sable_eval.py`, `tests/test_skills.py`, `tests/test_executor.py`, `tests/test_chat_compat.py`, `tests/test_loop_guard.py`, `tests/test_tools_protocol.py`, `tests/test_probe.py`, `tests/test_traces.py` | sable tests. No API key or network needed (scripted fake LLM). |
 | `tests/test_fda_*.py` | Upstream tests; they need network. Not part of the sable suite. |
 | `skills/port-to-sable/SKILL.md` | Instructions a downstream coding agent follows to port each step. Update it whenever a step changes what downstream code must do. |
 | `docs/sable/MIGRATION.md` | Plan, prior art, invariants, per-step status and notes, change log. |
+| `docs/sable/QUICKSTART-VLLM.md`, `docs/sable/MEASURE-YOUR-AGENT.md` | One-session guide for a vLLM endpoint; task file a downstream coding agent follows to measure options on its own subclass. |
 | `docs/sable/PERSONA.md` | The agent's persona (prompt-level only). |
 
 ## Setup and tests
@@ -44,7 +45,7 @@ Reply in **Korean**. Code, comments, docs and commit messages in this repository
 ```bash
 python3 -m venv .venv && . .venv/bin/activate      # Python >= 3.11
 pip install --no-cache-dir -e ".[kernel]" langgraph langchain-openai langchain-anthropic pandas tqdm pytest ruff
-pytest tests/test_sable_eval.py tests/test_skills.py tests/test_executor.py tests/test_chat_compat.py tests/test_loop_guard.py tests/test_tools_protocol.py tests/test_probe.py -q
+pytest tests/test_sable_eval.py tests/test_skills.py tests/test_executor.py tests/test_chat_compat.py tests/test_loop_guard.py tests/test_tools_protocol.py tests/test_probe.py tests/test_traces.py -q
 ruff check biomni/skills biomni/exec sable_eval tests/test_*.py --select E,F,W --ignore E501
 ```
 

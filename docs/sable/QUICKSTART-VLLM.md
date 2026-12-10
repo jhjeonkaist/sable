@@ -81,6 +81,8 @@ Things to know:
 - The kernel executor (`BIOMNI_EXECUTOR=kernel`) needs your tools' credentials passed through explicitly; leave it for a later session.
 - The final answer still comes back as `<solution>...</solution>` in every mode, so code that parses it needs no change.
 
+For a coding agent, the same checklist with a trace summary step is [MEASURE-YOUR-AGENT.md](MEASURE-YOUR-AGENT.md).
+
 ## 5. What to bring back
 
 - `results/matrix/summary.md` (and `results/probe.json` if anything failed).

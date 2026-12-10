@@ -4,6 +4,7 @@
     python -m sable_eval run --llm MODEL --base-url URL --api-key-env VAR --out results/run.json
     python -m sable_eval compare results/a.json results/b.json
     python -m sable_eval probe --llm MODEL --base-url URL --api-key-env VAR
+    python -m sable_eval traces runs/row1 runs/row2
     python -m sable_eval matrix --llm MODEL --base-url URL --api-key-env VAR --out-dir results/matrix
 """
 
@@ -213,6 +214,12 @@ def cmd_probe(args):
     run_probe(args)
 
 
+def cmd_traces(args):
+    from sable_eval.traces import run_traces
+
+    run_traces(args)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m sable_eval")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -234,6 +241,13 @@ def main(argv=None):
     m.add_argument("--workdir-root", help="work dirs and logs (default: <out-dir>/work)")
     m.add_argument("--resume", action="store_true", help="skip configurations whose report already exists")
     m.set_defaults(fn=cmd_matrix)
+
+    tr = sub.add_parser("traces", help="summarize run traces (trace_dir) per configuration: time, calls, load_skill")
+    tr.add_argument("dirs", nargs="+", help="one trace directory per configuration (searched recursively)")
+    tr.add_argument("--out", help="write the summary as markdown")
+    tr.add_argument("--json", action="store_true", help="with --out: also write per-run numbers as JSON")
+    tr.add_argument("--show-prompts", action="store_true", help="show the first words of each prompt (keep the output private)")
+    tr.set_defaults(fn=cmd_traces)
 
     pr = sub.add_parser("probe", help="check what an OpenAI-compatible endpoint supports")
     pr.add_argument("--llm", required=True, help="model name as the endpoint serves it")

@@ -14,6 +14,10 @@ You are working in a codebase that subclasses `biomni.agent.A1` (for example `cl
 3. Find how this codebase installs Biomni (pip package, vendored copy, git dependency). Note it in `PORTING_NOTES.md`.
 4. Build or locate a regression set: real past queries with known good outcomes. Run it on the current code and save the results as the baseline. Do not continue without a baseline.
 
+## Measuring before porting
+
+To compare configurations on a few real questions and see where time goes, follow `docs/sable/MEASURE-YOUR-AGENT.md` in the sable repository; `python -m sable_eval traces` summarizes the run traces.
+
 ## Applying a step
 
 For each step in order (1, 2, 3, 4), and only after the previous one is accepted:

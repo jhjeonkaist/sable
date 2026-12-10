@@ -126,6 +126,10 @@ Presets (`sable_eval/matrix.py`):
 
 `summary.md` contains no endpoint, model or key, and the tasks are synthetic, so it can be shared as is. Reports and logs name the endpoint and model.
 
+## Traces
+
+`python -m sable_eval traces DIR1 DIR2 ...` summarizes Step 4 run traces, one directory per configuration: wall time, model calls and time, execution time, `load_skill` / `read_note` calls and the largest input, per configuration and per question (questions shown as hashes; `--show-prompts` to see their first words). Works on traces from `run --traces` and on traces from your own agent (`BIOMNI_TRACE_DIR`).
+
 ## Compare
 
 ```bash
