@@ -271,3 +271,49 @@ def test_tool_turn_keeps_reasoning_for_echo(tmp_path):
     agent.go("q")
     ai = [m for m in history(agent) if isinstance(m, AIMessage) and m.tool_calls][0]
     assert ai.additional_kwargs.get("reasoning_content") == "r"
+
+
+def _add_note(agent):
+    agent.know_how_loader.add_custom_document("review", "Review", "Monthly review procedure.", "Procedure for the monthly review only: drop red widgets.")
+    agent.configure()
+
+
+def test_reference_notes_in_tools_protocol(tmp_path):
+    agent = make(tmp_path, [
+        AIMessage(content="", tool_calls=[call("read_note", 0, name="review")]),
+        AIMessage(content="", tool_calls=[call("finish", 1, answer="ok")]),
+    ], tool_selection="skills", knowhow_mode="reference")
+    _add_note(agent)
+    agent.llm = ToolFake(messages=iter([
+        AIMessage(content="", tool_calls=[call("read_note", 0, name="review")]),
+        AIMessage(content="", tool_calls=[call("finish", 1, answer="ok")]),
+    ]))
+    ToolFake.bound = []
+    agent.go("q")
+    assert "read_note" in ToolFake.bound[0]["names"]
+    out = [m.content for m in history(agent) if isinstance(m, ToolMessage)][0]
+    assert out.startswith("[Background knowledge") and "drop red widgets" in out
+
+
+def test_planning_instructions_survive_tools_protocol(tmp_path):
+    agent = make(tmp_path, [AIMessage(content="", tool_calls=[call("finish", 0, answer="ok")])])
+    agent.go("q")
+    system = ToolFake.seen[0][0].content
+    assert "make a plan first" in system and "plan checklist" in system
+    assert "everything else above still applies" in system
+
+
+def test_read_note_in_kernel(tmp_path):
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+
+    from biomni.agent import A1
+
+    agent = A1(path=str(tmp_path), tool_selection="skills", knowhow_mode="reference", executor="kernel", **KW)
+    _add_note(agent)
+    agent.llm = FakeListChatModel(responses=['<execute>read_note("review")</execute>', "<solution>ok</solution>"])
+    try:
+        agent.go("q")
+    finally:
+        agent.close()
+    obs = [str(m.content) for m in history(agent) if "<observation>" in str(m.content)]
+    assert "drop red widgets" in obs[0] and "[Background knowledge" in obs[0]

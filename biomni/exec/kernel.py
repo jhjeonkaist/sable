@@ -140,7 +140,8 @@ class KernelExecutor(Executor):
         self._loaded_skills_sig = None
         self._silent(
             "import os as _biomni_os\n"
-            "from biomni.exec.kernel_helpers import load_skill, list_skills, run_shell as _biomni_run_shell"
+            "from biomni.exec.kernel_helpers import load_skill, list_skills, read_note, list_notes, "
+            "run_shell as _biomni_run_shell"
         )
         if self.startup_code:
             self._silent(self.startup_code)
@@ -185,15 +186,17 @@ class KernelExecutor(Executor):
             repr(sorted((k, id(v)) for k, v in self._functions.items())).encode()
         ).hexdigest()
 
-    def set_skills(self, registry) -> None:
-        if registry is None:
+    def set_skills(self, registry, notes=None) -> None:
+        """Make load_skill/list_skills (and read_note/list_notes) inside the kernel match the agent."""
+        if registry is None and notes is None:
             self._skills_sig = None
             return
-        data = [
-            {"name": s.name, "description": s.description, "body": s.body, "sections": s.sections,
-             "path": str(s.path) if s.path else None, "source": s.source}
-            for s in registry
-        ]
+
+        def entry(s, kind):
+            return {"name": s.name, "description": s.description, "body": s.body, "sections": s.sections,
+                    "path": str(s.path) if s.path else None, "source": s.source, "kind": kind}
+
+        data = [entry(s, "skill") for s in (registry or [])] + [entry(s, "note") for s in (notes or [])]
         text = json.dumps(data)
         sig = hashlib.sha1(text.encode()).hexdigest()
         if sig != self._skills_sig or not self._skills_path.exists():

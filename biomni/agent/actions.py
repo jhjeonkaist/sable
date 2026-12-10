@@ -55,6 +55,18 @@ LOAD_SKILL = _fn(
     ["name"],
 )
 
+READ_NOTE = _fn(
+    "read_note",
+    "Return a reference note: background knowledge such as definitions, facts, known pitfalls, and "
+    "procedures for particular situations. Apply what fits the task; a procedure applies only when its "
+    "stated purpose matches it.",
+    {
+        "name": {"type": "string", "description": "Note name from the Reference notes list."},
+        "item": {"type": "string", "description": "Optional section name within the note."},
+    },
+    ["name"],
+)
+
 FINISH = _fn(
     "finish",
     "Give the final answer and end the task. Call it once, when you are done. The answer must be "
@@ -75,33 +87,39 @@ DELEGATE = _fn(
 )
 
 
-def action_tools(skills: bool, delegate: bool) -> list[dict]:
+def action_tools(skills: bool, delegate: bool, notes: bool = False) -> list[dict]:
     tools = [EXECUTE_CODE]
     if skills:
         tools.append(LOAD_SKILL)
+    if notes:
+        tools.append(READ_NOTE)
     if delegate:
         tools.append(DELEGATE)
     tools.append(FINISH)
     return tools
 
 
-def protocol_prompt(skills: bool, delegate: bool) -> str:
+def protocol_prompt(skills: bool, delegate: bool, notes: bool = False) -> str:
     lines = [
         "",
         "",
         "Action protocol (this replaces every earlier instruction about <execute>, <solution> and",
-        "<observation> tags; do not write those tags):",
-        "You act only by calling functions.",
+        "<observation> tags; do not write those tags; everything else above still applies):",
+        "You act by calling functions.",
         "- execute_code(code, language): run Python (default), R or Bash in a persistent environment and",
-        "  get the printed output back. Call the functions described above from inside your code.",
+        "  get the printed output back. Call the functions described above from inside your code, and",
+        "  save and print their results.",
     ]
     if skills:
-        lines.append("- load_skill(name, item): read a skill before using its functions or procedures.")
+        lines.append("- load_skill(name, item): read a skill before using its functions.")
+    if notes:
+        lines.append("- read_note(name, item): read a reference note (background knowledge).")
     if delegate:
         lines.append("- delegate(task): hand a self-contained sub-task to a helper with a fresh history.")
     lines += [
         "- finish(answer): give the complete final answer. This ends the task.",
-        "In every reply, think briefly and then call a function. A reply without a function call is wasted.",
+        "In every reply, write your reasoning and the plan checklist (updated as described above) as text,",
+        "then call a function. A reply without a function call does nothing.",
     ]
     return "\n".join(lines) + "\n"
 

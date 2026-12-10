@@ -150,6 +150,7 @@ class A1:
         expected_data_lake_files: list | None = None,
         tool_selection: str | None = None,
         skills_dirs: list[str] | None = None,
+        knowhow_mode: str | None = None,
         executor=None,
         executor_options: dict | None = None,
         chat_compat: bool | None = None,
@@ -181,6 +182,11 @@ class A1:
             tool_selection: "legacy" (default) lists every tool and know-how document in the system prompt,
                 or retrieves a subset when use_tool_retriever is True. "skills" lists only skill names and
                 descriptions and lets the agent load a skill with load_skill() while it works.
+            knowhow_mode: In skills mode, how know-how documents reach the model. "prompt" (default)
+                keeps them in the system prompt as background, as upstream does; only tools become
+                skills. "reference" lists them by name and the model reads one with read_note(name).
+                "skills" turns them into skills (the first Step 1 behaviour). Every mode frames
+                know-how as background knowledge, not as steps to execute.
             skills_dirs: Extra folders of skills (<dir>/<skill>/SKILL.md) for skills mode. A skill on disk
                 replaces a generated skill of the same name.
             executor: Where <execute> code runs. "inprocess" (default) keeps the original exec() in this
@@ -374,6 +380,13 @@ class A1:
             skills_dirs = [d for d in default_config.skills_dirs.split(os.pathsep) if d]
         self.skills_dirs = list(skills_dirs or [])
         self.skill_registry = None
+        self.note_registry = None
+        from biomni.skills.notes import KNOWHOW_MODES
+
+        km = knowhow_mode if knowhow_mode is not None else getattr(default_config, "knowhow_mode", "prompt")
+        self.knowhow_mode = (km or "prompt").lower()
+        if self.knowhow_mode not in KNOWHOW_MODES:
+            raise ValueError(f"knowhow_mode must be one of {KNOWHOW_MODES}, not {self.knowhow_mode!r}")
 
         # Code execution backend (sable Step 2)
         from biomni.exec import make_executor
@@ -1570,18 +1583,22 @@ Each library is listed with its description to help you understand its functiona
             print(f"📚 Loading {len(know_how_docs)} know-how documents into system prompt")
 
         if getattr(self, "tool_selection", "legacy") == "skills":
-            # Skills mode: tools and know-how move out of the prompt into skills.
+            # Skills mode: tool documentation moves out of the prompt into skills. Custom tools stay
+            # listed (names and descriptions) in the priority block, as upstream highlights them.
+            # Know-how stays background knowledge: in the prompt (default), as reference notes, or
+            # as skills, depending on knowhow_mode.
             self.skill_registry = self._build_skill_registry()
+            self.note_registry = self._build_note_registry()
             self.system_prompt = self._generate_system_prompt(
                 tool_desc=SKILLS_TOOL_DESC_NOTE,
                 data_lake_content=data_lake_with_desc,
                 library_content_list=library_content_list,
                 self_critic=self_critic,
                 is_retrieval=False,
-                custom_tools=None,
+                custom_tools=custom_tools if custom_tools else None,
                 custom_data=custom_data if custom_data else None,
                 custom_software=custom_software if custom_software else None,
-                know_how_docs=None,
+                know_how_docs=know_how_docs if (know_how_docs and self.knowhow_mode == "prompt") else None,
             )
             self.system_prompt += self._skills_prompt_section()
         else:
@@ -2323,17 +2340,22 @@ Each library is listed with its description to help you understand its functiona
     # ---- tools action protocol (sable Step 3) ------------------------------------------
 
     def _action_tool_schemas(self) -> list[dict]:
-        return action_tools(skills=self._skills_active(), delegate=self._delegate_offered())
+        return action_tools(skills=self._skills_active(), delegate=self._delegate_offered(), notes=self._notes_active())
 
     def _skills_active(self) -> bool:
         return getattr(self, "tool_selection", "legacy") == "skills" and self.skill_registry is not None
+
+    def _notes_active(self) -> bool:
+        return self._skills_active() and getattr(self, "note_registry", None) is not None
 
     def _delegate_offered(self) -> bool:
         return bool(getattr(self, "delegate_enabled", False)) and self._delegate_depth == 0
 
     def _tools_generate(self, state: AgentState) -> AgentState:
         """One model turn with native function calling. Tag replies are still accepted."""
-        system_prompt = self.system_prompt + protocol_prompt(self._skills_active(), self._delegate_offered())
+        system_prompt = self.system_prompt + protocol_prompt(
+            self._skills_active(), self._delegate_offered(), notes=self._notes_active()
+        )
         messages = [SystemMessage(content=system_prompt)] + state["messages"]
         if getattr(self, "chat_compat", False):
             messages = compat_messages(messages)
@@ -2417,6 +2439,10 @@ Each library is listed with its description to help you understand its functiona
                     out = self.skill_registry.load(str(args.get("name") or ""), args.get("item") or None)
                 except Exception as e:  # noqa: BLE001 - report to the model
                     out, ok = f"Error loading skill: {e}", False
+            elif name == "read_note" and "read_note" in names:
+                from biomni.skills.notes import read_note as _read
+
+                out = _read(self.note_registry, str(args.get("name") or ""), args.get("item") or None)
             elif name == "delegate" and "delegate" in names:
                 out = self._delegate(str(args.get("task") or ""))
             elif name == "finish":
@@ -2530,9 +2556,10 @@ Each library is listed with its description to help you understand its functiona
             SystemMessage(content="You compress the working history of an agent so it can continue its task."),
             HumanMessage(
                 content="Task:\n" + content_text(msgs[0].content)[:8000] + "\n\nEarlier steps:\n" + transcript + "\n\n"
-                "Write a concise summary of these steps for the agent's own later use: what was tried, key results "
-                "and numbers, names of variables and files that hold data, errors and how they were resolved, and "
-                "what remains to do. Keep every fact needed to finish the task. Plain text, no tags."
+                "Write a concise summary of these steps for the agent's own later use: the current plan as a checklist "
+                "with each step's status, what was tried, key results and numbers, names of variables and files that "
+                "hold data, errors and how they were resolved, and what remains to do. Keep every fact needed to "
+                "finish the task. Plain text, no tags."
             ),
         ]
         try:
@@ -2731,7 +2758,7 @@ Each library is listed with its description to help you understand its functiona
         lang, payload = classify(code)
         self._executor.bind_functions(dict(getattr(self, "_custom_functions", {}) or {}))
         if getattr(self, "tool_selection", "legacy") == "skills":
-            self._executor.set_skills(self.skill_registry)
+            self._executor.set_skills(self.skill_registry, getattr(self, "note_registry", None))
         res = self._executor.run(payload, lang, timeout=timeout)
         return res.output, res.images
 
@@ -2764,12 +2791,44 @@ Each library is listed with its description to help you understand its functiona
         custom_names = set(getattr(self, "_custom_functions", {}) or {})
         for skill in skills_from_tool_modules(self.module2api, custom_names):
             registry.add(skill)
-        if hasattr(self, "know_how_loader"):
+        if hasattr(self, "know_how_loader") and getattr(self, "knowhow_mode", "prompt") == "skills":
             for skill in skills_from_know_how(self.know_how_loader.documents):
                 registry.add(skill)
         for d in getattr(self, "skills_dirs", []) or []:
             registry.add_dir(d)
         return registry
+
+    def _build_note_registry(self):
+        """Reference notes for knowhow_mode="reference" (None otherwise). Override to add or filter notes."""
+        if getattr(self, "knowhow_mode", "prompt") != "reference" or not hasattr(self, "know_how_loader"):
+            return None
+        from biomni.skills import SkillRegistry
+        from biomni.skills.notes import notes_from_know_how
+
+        registry = SkillRegistry()
+        for note in notes_from_know_how(self.know_how_loader.documents):
+            registry.add(note)
+        return registry if len(list(registry)) else None
+
+    def _notes_prompt_section(self) -> str:
+        """The part of the system prompt that lists reference notes (knowhow_mode="reference")."""
+        if self.note_registry is None:
+            return ""
+        how = (
+            "call read_note(name) (or read_note(name, item) for one section)"
+            if getattr(self, "action_protocol", "xml") == "tools"
+            else 'run read_note("note-name") in an <execute> block (read_note("note-name", "item") for one section)'
+        )
+        return f"""
+Reference notes:
+Expert know-how for this environment: definitions, facts, known pitfalls, and procedures for particular
+situations. They are background knowledge, not steps to execute. To read one, {how}.
+Read the notes relevant to the question and apply what fits it. A procedure applies only when its
+stated purpose matches the task; general facts and definitions apply wherever they are relevant.
+----
+{self.note_registry.catalog()}
+----
+"""
 
     def _skills_prompt_section(self) -> str:
         """The part of the system prompt that lists skills. Override to change the wording."""
@@ -2777,30 +2836,37 @@ Each library is listed with its description to help you understand its functiona
             return f"""
 
 Skills:
-Functions and know-how are organized as skills. Only their names and descriptions are listed below.
-Before using a function or following a procedure, call load_skill(name) for the skill that covers it.
-It returns the skill: what it is for, how to import or call its functions, and its procedures.
+Functions are organized as skills. Only their names and descriptions are listed below.
+Before using a function, call load_skill(name) for the skill that covers it.
+It returns the skill: what it is for and how to import or call its functions.
 For full details of one function or one section: load_skill(name, item).
-Load only what the task needs; you can load more skills at any time.
-Know-how skills hold rules and definitions that override general assumptions, so load the relevant ones first.
+Load only what the task needs; you can load more skills at any time.{self._knowhow_skills_note()}
 ----
 {self.skill_registry.catalog()}
 ----
-"""
+{self._notes_prompt_section()}"""
         return f"""
 
 Skills:
-Functions and know-how are organized as skills. Only their names and descriptions are listed below.
-Before using a function or following a procedure, load the skill that covers it inside an <execute> block:
+Functions are organized as skills. Only their names and descriptions are listed below.
+Before using a function, load the skill that covers it inside an <execute> block:
   <execute>load_skill("skill-name")</execute>
-That prints the skill: what it is for, how to import or call its functions, and its procedures.
+That prints the skill: what it is for and how to import or call its functions.
 For full details of one function or one section: load_skill("skill-name", "item").
-list_skills() prints this list again. Load only what the task needs; you can load more skills at any time.
-Know-how skills hold rules and definitions that override general assumptions, so load the relevant ones first.
+list_skills() prints this list again. Load only what the task needs; you can load more skills at any time.{self._knowhow_skills_note()}
 ----
 {self.skill_registry.catalog()}
 ----
-"""
+{self._notes_prompt_section()}"""
+
+    def _knowhow_skills_note(self) -> str:
+        if getattr(self, "knowhow_mode", "prompt") != "skills":
+            return ""
+        return (
+            "\nKnow-how skills hold background knowledge: definitions, facts, known pitfalls, and procedures for\n"
+            "particular situations. Apply what fits the question; a procedure applies only when its stated purpose\n"
+            "matches the task."
+        )
 
     def _skill_functions(self) -> dict:
         registry = self.skill_registry
@@ -2813,7 +2879,22 @@ Know-how skills hold rules and definitions that override general assumptions, so
             """Print the name and description of every skill."""
             print(registry.catalog())
 
-        return {"load_skill": load_skill, "list_skills": list_skills}
+        functions = {"load_skill": load_skill, "list_skills": list_skills}
+        if getattr(self, "note_registry", None) is not None:
+            from biomni.skills.notes import read_note as _read
+
+            notes = self.note_registry
+
+            def read_note(name: str, item: str | None = None) -> None:
+                """Print a reference note (background knowledge)."""
+                print(_read(notes, name, item))
+
+            def list_notes() -> None:
+                """Print the name and description of every reference note."""
+                print(notes.catalog())
+
+            functions.update({"read_note": read_note, "list_notes": list_notes})
+        return functions
 
     def create_mcp_server(self, tool_modules=None):
         """

@@ -146,9 +146,12 @@ def skills_from_know_how(documents: dict) -> list[Skill]:
         content = doc.get("content_without_metadata") or doc.get("content") or ""
         body, sections = _split_markdown(content)
         desc = " ".join(str(doc.get("description") or doc.get("name") or doc_id).split())
+        from biomni.skills.notes import BACKGROUND_HEADER
+
+        # Framed as background, not as steps (see biomni.skills.notes).
         skills.append(
-            Skill(name=slugify(f"know-how-{doc_id}"), description=f"Know-how: {desc}"[:1024], body=body,
-                  sections=sections, source=f"know_how:{doc_id}")
+            Skill(name=slugify(f"know-how-{doc_id}"), description=f"Know-how: {desc}"[:1024],
+                  body=f"{BACKGROUND_HEADER}\n\n{body}", sections=sections, source=f"know_how:{doc_id}")
         )
     return skills
 

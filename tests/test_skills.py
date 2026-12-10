@@ -128,14 +128,14 @@ def test_load_skill_in_the_loop_and_no_retriever_call(tmp_path):
     obs = observations(agent)
     assert "# Skill: tools-database" in obs[0]
     assert "from biomni.tool.database import query_uniprot" in obs[1]
-    assert "- know-how-" in obs[2]
+    assert "- tools-database:" in obs[2] and "- know-how-" not in obs[2]
     assert "done" in final
 
 
-def test_custom_tool_and_know_how_become_skills(tmp_path):
+def _agent_with_custom_tool_and_note(tmp_path, **kw):
     from biomni.agent import a1 as a1_module
 
-    agent = make_agent(tmp_path, tool_selection="skills")
+    agent = make_agent(tmp_path, tool_selection="skills", **kw)
 
     def shout(text: str) -> str:
         """Upper-case text."""
@@ -149,25 +149,64 @@ def test_custom_tool_and_know_how_become_skills(tmp_path):
         agent.add_tool(shout)
     finally:
         a1_module.function_to_api_schema = orig
-    agent.know_how_loader.add_custom_document("house_rules", "House rules", "Local definitions.", "Widgets are blue.")
+    agent.know_how_loader.add_custom_document(
+        "house_rules", "House rules", "Local definitions and the monthly review procedure.",
+        "Widgets are blue.\n\nProcedure for the monthly review only: 1. drop red widgets."
+    )
     agent.configure()
+    return agent
 
-    skill_names = {s.name for s in agent.skill_registry}
+
+def test_custom_tool_becomes_skill_and_stays_highlighted(tmp_path):
+    agent = _agent_with_custom_tool_and_note(tmp_path)
     custom = [s for s in agent.skill_registry if "shout" in s.sections]
     assert custom and custom[0].name.startswith("custom-tools-")
-    assert "know-how-house-rules" in skill_names
+    # upstream's priority block still names custom tools
+    assert "CUSTOM TOOLS" in agent.system_prompt and "shout" in agent.system_prompt
 
     agent.llm = FakeListChatModel(
-        responses=[
-            f'<execute>load_skill("{custom[0].name}")\nprint(shout("ok"))</execute>',
-            '<execute>load_skill("know-how-house-rules")</execute>',
-            "<solution>blue</solution>",
-        ]
+        responses=[f'<execute>load_skill("{custom[0].name}")\nprint(shout("ok"))</execute>', "<solution>ok</solution>"]
     )
     agent.go("q")
     obs = observations(agent)
     assert "call them directly" in obs[0].lower() and "OK" in obs[0]
-    assert "Widgets are blue." in obs[1]
+
+
+def test_know_how_stays_in_prompt_by_default(tmp_path):
+    agent = _agent_with_custom_tool_and_note(tmp_path)
+    assert agent.knowhow_mode == "prompt"
+    assert "Widgets are blue." in agent.system_prompt and "KNOW-HOW DOCUMENTS" in agent.system_prompt
+    assert not any(s.name.startswith("know-how-") for s in agent.skill_registry)
+    assert agent.note_registry is None
+    assert "override general assumptions" not in agent.system_prompt
+
+
+def test_know_how_as_reference_notes(tmp_path):
+    agent = _agent_with_custom_tool_and_note(tmp_path, knowhow_mode="reference")
+    assert "Widgets are blue." not in agent.system_prompt
+    assert "Reference notes:" in agent.system_prompt and "- house-rules: Local definitions" in agent.system_prompt
+    assert "not steps to execute" in agent.system_prompt
+    agent.llm = FakeListChatModel(
+        responses=['<execute>read_note("house-rules")</execute>', "<execute>read_note('nope')</execute>",
+                   "<solution>blue</solution>"]
+    )
+    agent.go("q")
+    obs = observations(agent)
+    assert obs[0].startswith("<observation>[Background knowledge") and "Widgets are blue." in obs[0]
+    assert "No note named 'nope'" in obs[1]
+
+
+def test_know_how_as_skills_is_framed_as_background(tmp_path):
+    agent = _agent_with_custom_tool_and_note(tmp_path, knowhow_mode="skills")
+    assert "know-how-house-rules" in {s.name for s in agent.skill_registry}
+    assert "Widgets are blue." not in agent.system_prompt
+    assert "Know-how skills hold background knowledge" in agent.system_prompt
+    assert agent.skill_registry.load("know-how-house-rules").count("[Background knowledge") == 1
+
+
+def test_bad_knowhow_mode(tmp_path):
+    with pytest.raises(ValueError):
+        make_agent(tmp_path, tool_selection="skills", knowhow_mode="rules")
 
 
 def test_skills_dir_overrides_generated_skill(tmp_path):

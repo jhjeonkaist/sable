@@ -61,6 +61,8 @@ class BiomniConfig:
     # Loop modernization (sable Step 3). action_protocol "xml" keeps the <execute>/<solution>
     # tags; "tools" has the model call functions (execute_code, load_skill, finish, delegate)
     # through the provider's native tool calling. tool_choice "required" forces a call each turn.
+    # Skills mode: how know-how reaches the model ("prompt", "reference", "skills").
+    knowhow_mode: str = "prompt"
     action_protocol: str = "xml"
     tool_choice: str = "auto"
     # Outputs longer than observation_max_chars are saved to a file under observation_dir
@@ -114,6 +116,8 @@ class BiomniConfig:
             self.loop_guard = os.getenv("BIOMNI_LOOP_GUARD").strip().lower() in ("1", "true", "yes", "on")
         if os.getenv("BIOMNI_MAX_CONSECUTIVE_RUNAWAY"):
             self.max_consecutive_runaway = int(os.getenv("BIOMNI_MAX_CONSECUTIVE_RUNAWAY"))
+        if os.getenv("BIOMNI_KNOWHOW_MODE"):
+            self.knowhow_mode = os.getenv("BIOMNI_KNOWHOW_MODE").strip().lower()
         if os.getenv("BIOMNI_ACTION_PROTOCOL"):
             self.action_protocol = os.getenv("BIOMNI_ACTION_PROTOCOL").strip().lower()
         if os.getenv("BIOMNI_TOOL_CHOICE"):

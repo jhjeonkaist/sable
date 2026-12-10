@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 _registry = None
+_notes = None
 
 
 def install_skills(snapshot_path: str) -> None:
@@ -14,10 +15,12 @@ def install_skills(snapshot_path: str) -> None:
     global _registry
     from biomni.skills import Skill, SkillRegistry
 
+    global _notes
     data = json.loads(Path(snapshot_path).read_text())
     reg = SkillRegistry()
+    notes = SkillRegistry()
     for d in data:
-        reg.add(
+        (notes if d.get("kind") == "note" else reg).add(
             Skill(
                 name=d["name"],
                 description=d["description"],
@@ -28,6 +31,7 @@ def install_skills(snapshot_path: str) -> None:
             )
         )
     _registry = reg
+    _notes = notes if len(list(notes)) else None
 
 
 def load_skill(name: str, item: str | None = None) -> None:
@@ -44,6 +48,18 @@ def list_skills() -> None:
         print("No skills are available in this session.")
         return
     print(_registry.catalog())
+
+
+def read_note(name: str, item: str | None = None) -> None:
+    """Print a reference note (background knowledge)."""
+    from biomni.skills.notes import read_note as _read
+
+    print(_read(_notes, name, item))
+
+
+def list_notes() -> None:
+    """Print the name and description of every reference note."""
+    print(_notes.catalog() if _notes is not None else "No reference notes are available in this session.")
 
 
 def run_shell(lang: str, code: str) -> None:
