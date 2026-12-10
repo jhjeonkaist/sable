@@ -37,6 +37,32 @@ Before building, we looked for forks or derivatives that had already modernized 
 
 Of the 752 upstream forks, the rest that we sampled are unmodified or near-unmodified copies.
 
+## 1b. What A1 is built on, and how each step keeps it (reviewed 2026-12-10)
+
+sable replaces the harness, not Biomni's way of working. These are the design choices visible in A1's system prompt and loop, and the check each sable step must pass. The review was prompted by a real finding: with know-how turned into skills, a model ran the steps of a know-how document whatever the question.
+
+| # | A1's design | Where it lives upstream |
+|---|---|---|
+| P1 | **Plan as a checklist**, updated after every step, shown to the user | base prompt ("make a plan first", checkbox updates) |
+| P2 | **Code is the action.** Tools are Python functions imported and called in code; results are saved and printed like a research log | base prompt, `execute` node, `_persistent_namespace` |
+| P3 | **The environment is the asset**: function dictionary, data lake, software library, and custom resources highlighted as priority | `_generate_system_prompt` (environment and PRIORITY CUSTOM RESOURCES sections) |
+| P4 | **Know-how is background expertise**, already in context and consulted directly: facts, definitions, pitfalls, and protocols for particular situations. Not a script, not a retrieval step | KNOW-HOW DOCUMENTS section ("reference them directly") |
+| P5 | **Retrieval narrows the environment** (tools, data, libraries) to the query, without changing how the agent works | `use_tool_retriever` |
+| P6 | Optional **self-critic** round after a solution | `self_critic` node |
+
+**Audit**
+
+| Step | Departure found | Fix |
+|---|---|---|
+| 1 skills | Know-how became skills, introduced as "rules and definitions that override general assumptions, so load the relevant ones first". Skills read as procedures, and a loaded skill arrives right before the next action, so models ran know-how procedures regardless of the question (P4). | `knowhow_mode`, default `"prompt"`: know-how stays in the system prompt exactly as upstream; only tools become skills. `"reference"` lists notes and the model reads one with `read_note(name)`; `"skills"` keeps the first behaviour. Every mode frames know-how as background ("a procedure applies only when its stated purpose matches the task"). The override wording is gone. |
+| 1 skills | Custom tools disappeared from the PRIORITY CUSTOM RESOURCES block, because their documentation moved into a skill (P3). | Skills mode lists custom tools there again (name and description); the full documentation stays in the skill. |
+| 1 skills | The retriever is skipped, so data lake and software listings are no longer narrowed (P5). | Kept: the full listings are what legacy mode shows with the retriever off. |
+| 3 tools protocol | The protocol section said "think briefly and then call a function", which undercuts the plan checklist (P1). | It now says the earlier instructions still apply and asks for reasoning and the updated checklist as text before each call; `execute_code` asks to save and print results (P2). |
+| 3 compaction | The summary prompt did not ask to keep the plan (P1). | The summary keeps the plan checklist with each step's status. |
+| 2, 3a, 3 delegate, 4 | None found: the kernel binds the same functions and data paths; guards and traces do not change prompts; a delegated helper gets the same system prompt, environment and know-how. | — |
+
+**What the eval did not catch, and now does.** The know-how tasks (t12, t13) reward following a definition exactly, so "always follow" scored well. Three `judgment` tasks (t21–t23) add a know-how document with a procedure that applies to one kind of question only: t22 needs the procedure, t21 and t23 are ordinary yield questions where running it gives a wrong number. An agent that runs know-how procedures blindly now fails two of them.
+
 ## 2. Invariants
 
 Every step must keep these, so downstream subclasses keep working unchanged:
@@ -71,6 +97,7 @@ Status: implemented, off by default. Prompt size measured; task success needs a 
   - A1's LLM-based tool retriever is skipped, saving one LLM call per query;
   - `skills_dirs=[...]` (or `BIOMNI_SKILLS_DIRS`, `os.pathsep`-separated) adds hand-written skills; a skill on disk replaces a generated one with the same name.
 - Custom tools (`add_tool`) and custom know-how (`add_custom_document`) become skills automatically; custom tools are marked "call directly, no import".
+- **Know-how (revised 2026-12-10, see §1b).** `knowhow_mode` (`BIOMNI_KNOWHOW_MODE`) decides how know-how reaches the model in skills mode: `"prompt"` (default; in the system prompt, as upstream), `"reference"` (a list of notes; `read_note(name)` / `list_notes()` in code, or the `read_note` function in the tools protocol; works in the kernel executor too) or `"skills"` (the first behaviour). All three frame know-how as background knowledge. Custom tools are listed again in the priority block.
 - Every generated skill and section stays under A1's 10,000-character observation limit (tested).
 - `python -m biomni.skills.convert --out DIR` writes the generated skills as folders to inspect or hand-edit.
 
@@ -79,14 +106,18 @@ Status: implemented, off by default. Prompt size measured; task success needs a 
 | | System prompt | ≈ tokens |
 |---|---|---|
 | legacy, retriever off | 181,562 chars | 45,400 |
-| skills | 29,241 chars (16%) | 7,300 |
+| skills, `knowhow_mode="prompt"` (default since 2026-12-10) | 50,791 chars (28%) | 12,700 |
+| skills, `knowhow_mode="reference"` or `"skills"` | about 29,500 chars (16%) | 7,400 |
+
+Biomni's two built-in know-how documents are about 21,000 characters; with your own know-how the `"prompt"` figure grows by its size. If that is too much, use `"reference"`.
 
 In legacy mode with the retriever on, each query also costs one extra LLM call that carries the full resource list; skills mode removes that call. The remaining ~19,000 characters are A1's base instructions plus the data-lake and software listings; moving those into skills is a later option.
 
 **Override points for subclasses**
 - `_build_skill_registry()`: add, filter or reorder skills.
 - `_skills_prompt_section()`: change how the catalog is introduced.
-- `_generate_system_prompt()` is still called in skills mode, with a short note in place of the tool list and `know_how_docs=None`; the catalog is appended after it. A subclass that only changes prompt wording or domain content keeps working.
+- `_build_note_registry()` and `_notes_prompt_section()`: the same for reference notes.
+- `_generate_system_prompt()` is still called in skills mode, with a short note in place of the tool list, the custom tools, and the know-how documents when `knowhow_mode="prompt"`; the catalog is appended after it. A subclass that only changes prompt wording or domain content keeps working.
 
 **Downstream**
 Set `BIOMNI_TOOL_SELECTION=skills`, run your regression set, compare with your baseline. Know-how your subclass loads through `KnowHowLoader` and tools it registers with `add_tool` are converted automatically. A subclass that overrides `configure()` wholesale needs the skills branch copied in.
@@ -162,6 +193,7 @@ String fields are cut at 50,000 characters. A scheduled job can read these to fi
 
 | Date | Step | Change | Eval |
 |---|---|---|---|
+| 2026-12-10 | 1, 3, eval | Design review against A1's principles (§1b). `knowhow_mode` (default `prompt`: know-how back in the system prompt; `reference` with `read_note`; `skills`), background framing for know-how, custom tools back in the priority block; tools-protocol wording keeps the plan checklist; compaction keeps the plan. Eval: 23 tasks, new `judgment` category (t21–t23) where blindly following a know-how procedure fails; matrix presets for each know-how mode | fake-model tests; real-model run pending |
 | 2026-12-07 | 3 | `action_protocol="tools"` (execute_code, load_skill, delegate, finish; tag fallback; `tool_choice`, `echo_reasoning`), long outputs to files, compaction, delegate; `sable_eval probe` and `matrix` for a one-session comparison on the target endpoint. Fake-model tests only | not measured |
 | 2026-12-07 | 4 | Run traces (`trace_dir`): JSONL per run with model calls, executions, tool results, compactions; `sable_eval run --traces` | implemented, opt-in |
 | 2026-12-07 | 3a | Work on Inkling 2 Mini paused (run-to-run variance of about one task; quirks may not transfer). Logprobs check not run. Next measurement on other OpenAI-compatible endpoints, following the new step-by-step section in `sable_eval/README.md` | paused |

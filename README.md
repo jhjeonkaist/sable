@@ -18,10 +18,12 @@ New behaviour is always opt-in through constructor flags until it has been measu
 
 ## Status
 
+sable keeps how A1 works (plan checklist, code as action, the environment as the asset, know-how as background expertise) and replaces the harness around it; see [MIGRATION.md §1b](docs/sable/MIGRATION.md#1b-what-a1-is-built-on-and-how-each-step-keeps-it-reviewed-2026-12-10).
+
 The work happens in steps, each with its own commits and acceptance checks. See [docs/sable/MIGRATION.md](docs/sable/MIGRATION.md).
 
 - [x] Step 0: baseline evaluation harness ([sable_eval](sable_eval/README.md)); baseline run pending
-- [x] Step 1: skills and progressive disclosure (`tool_selection="skills"`, off by default; prompt 84% smaller)
+- [x] Step 1: skills and progressive disclosure (`tool_selection="skills"`, off by default; tools become skills, know-how stays background knowledge; prompt 72% smaller)
 - [x] Step 2: executor isolation (`executor="kernel"`, off by default)
 - [x] Step 3a: loop guards (`loop_guard`, `max_output_tokens`, off by default)
 - [x] Step 3: loop modernization (`action_protocol="tools"`, long outputs to files, compaction, `delegate`; all off by default; real-model measurement pending)

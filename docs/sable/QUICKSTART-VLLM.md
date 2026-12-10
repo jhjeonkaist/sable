@@ -2,7 +2,7 @@
 
 For one session with a model served by vLLM (or any OpenAI-compatible `/v1/chat/completions` endpoint) and, optionally, an existing `A1` subclass of your own. Two tracks run in parallel:
 
-1. **The eval matrix** (sable's synthetic tasks): about 5 minutes of setup, then 1 to 3 hours unattended. It shows how the model behaves with each configuration, independent of your own agent.
+1. **The eval matrix** (sable's synthetic tasks): about 5 minutes of setup, then 2 to 4 hours unattended. It shows how the model behaves with each configuration, independent of your own agent.
 2. **Your own agent**, while the matrix runs: the same few real questions under each option, turned on one at a time.
 
 ## 0. Server side (vLLM)
@@ -48,14 +48,14 @@ COMMON="--llm $M --base-url $URL --api-key-env MY_LLM_KEY --max-llm-calls 12 --t
 # a few minutes; should pass
 python -m sable_eval run $COMMON --tasks t01_primes --action-protocol tools --workdir runs/smoke --out results/smoke.json
 
-CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table
+CORE=t01_primes,t04_sql_count,t06_first_fail,t10_spec_tool,t11_alias_tool,t12_knowhow_clean,t13_knowhow_drift,t15_multihop,t17_wrong_table,t21_judgment_protocol_mean,t22_judgment_review,t23_judgment_instrument_mean
 nohup python -m sable_eval matrix $COMMON --tasks $CORE --jobs 3 --traces \
-  --configs legacy,skills,legacy-tools,skills-tools,skills-tools-required,skills-tools-full \
+  --configs legacy,skills,skills-notes,legacy-tools,skills-tools,skills-tools-notes,skills-tools-full \
   --out-dir results/matrix --resume > matrix.log 2>&1 &
 tail -f matrix.log
 ```
 
-- Drop `skills-tools-required` if the probe said `required` is not supported.
+- Add `skills-tools-required` if the probe said `required` is supported.
 - `--jobs 3` sends three tasks at a time; use 1 if the server is shared or slow.
 - If the session is interrupted, run the same command again: `--resume` skips finished configurations.
 - For a second model, run again with another `--out-dir`.
@@ -68,11 +68,12 @@ Point your agent's Biomni dependency at sable (for example `pip install -e /path
 | Row | Environment | Check |
 |---|---|---|
 | 1 | none | Behaves exactly as before: answers, logs, anything that parses `<solution>`. |
-| 2 | `BIOMNI_TOOL_SELECTION=skills` | Uses its domain know-how and tools without seeing them all up front. Print `agent.skill_registry.catalog()` once and read the descriptions: vague ones are the usual cause of a worse result. |
+| 2 | `BIOMNI_TOOL_SELECTION=skills` | Finds and uses its tools without seeing them all up front; know-how stays in the prompt as before. Print `agent.skill_registry.catalog()` once and read the descriptions: vague ones are the usual cause of a worse result. |
+| 2b | row 2 + `BIOMNI_KNOWHOW_MODE=reference` (only if your know-how is large) | Reads the notes it needs with `read_note`, and applies a procedure only to the questions it was written for. |
 | 3 | row 2 + `BIOMNI_ACTION_PROTOCOL=tools` (+ `BIOMNI_ECHO_REASONING=1` if the probe said so) | No format errors; your UI still shows progress. Tool calls appear in logs as `[execute_code]` followed by the code. |
 | 4 | row 3 + `BIOMNI_TRACE_DIR=/some/dir` | One JSONL per run; open one and check it holds what a self-improvement job would need. |
 
-For each question and row, note: correct or not, time, anything odd. If row 1 already differs, stop there.
+For each question and row, note: correct or not, time, anything odd. Include at least one question where a know-how procedure looks relevant but should not be applied. If row 1 already differs, stop there.
 
 Things to know:
 

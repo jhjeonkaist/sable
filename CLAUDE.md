@@ -32,7 +32,7 @@ Reply in **Korean**. Code, comments, docs and commit messages in this repository
 | `biomni/skills/` | Step 1: Agent Skills registry, SKILL.md parsing, converter (tool modules and know-how to skills). |
 | `biomni/exec/` | Step 2: `Executor` interface, `InProcessExecutor`, `KernelExecutor` (IPython kernel per agent), `kernel_helpers` (runs inside the kernel). |
 | `biomni/config.py` | `BiomniConfig`, including `tool_selection`, `skills_dirs`, `executor` and their `BIOMNI_*` env vars. |
-| `sable_eval/` | Step 0: offline eval harness (20 tasks, deterministic fixtures, subprocess per task, compare), `probe` (endpoint capabilities) and `matrix` (several configurations, one summary). See its README. |
+| `sable_eval/` | Step 0: offline eval harness (23 tasks, deterministic fixtures, subprocess per task, compare), `probe` (endpoint capabilities) and `matrix` (several configurations, one summary). See its README. |
 | `tests/test_sable_eval.py`, `tests/test_skills.py`, `tests/test_executor.py`, `tests/test_chat_compat.py`, `tests/test_loop_guard.py`, `tests/test_tools_protocol.py`, `tests/test_probe.py` | sable tests. No API key or network needed (scripted fake LLM). |
 | `tests/test_fda_*.py` | Upstream tests; they need network. Not part of the sable suite. |
 | `skills/port-to-sable/SKILL.md` | Instructions a downstream coding agent follows to port each step. Update it whenever a step changes what downstream code must do. |
@@ -57,7 +57,7 @@ Disk space may be limited. Install with `pip install --no-cache-dir ...` and don
 | Step | State | Switch |
 |---|---|---|
 | 0 Eval harness | Done | `python -m sable_eval` |
-| 1 Skills, progressive disclosure | Done, default off. System prompt 181,562 → 29,241 chars. | `tool_selection="skills"` / `BIOMNI_TOOL_SELECTION=skills` |
+| 1 Skills, progressive disclosure | Done, default off. Tools become skills; know-how stays background (`knowhow_mode`: `prompt` default, `reference`, `skills`). System prompt 181,562 → 50,791 chars (`prompt`) or about 29,500 (`reference`). | `tool_selection="skills"`, `knowhow_mode` / `BIOMNI_TOOL_SELECTION=skills`, `BIOMNI_KNOWHOW_MODE` / `--tool-selection`, `--knowhow-mode` |
 | 2 Executor isolation | Done, default off. Per-agent kernel, real timeouts, credential scrubbing. | `executor="kernel"` / `BIOMNI_EXECUTOR=kernel` |
 | 3a Loop guards | Measured, default off. Output cap, runaway-only stubs, rejected-reply records (reasoning, tool calls, raw tokens with `--logprobs`), stop only after consecutive runaway replies. On Inkling 2 Mini: no gain and no loss vs unguarded (8/9 vs 8–9/9); the cap fired 3 times, on degenerate repetition loops. | `loop_guard=True`, `max_output_tokens=N` / `BIOMNI_LOOP_GUARD`, `BIOMNI_MAX_OUTPUT_TOKENS` / `--loop-guard`, `--max-output-tokens` |
 | 3 Loop modernization | Implemented, default off, not yet measured on a real model. `action_protocol="tools"` (execute_code, load_skill, delegate, finish; tag fallback; `tool_choice`, `echo_reasoning`), long outputs to files, compaction, delegate. | `action_protocol`, `tool_choice`, `echo_reasoning`, `observation_max_chars`, `compact_after_chars`, `delegate` / `BIOMNI_*` / `--action-protocol`, `--tool-choice`, `--echo-reasoning`, `--observation-max-chars`, `--compact-after-chars`, `--delegate` |
@@ -77,8 +77,13 @@ Steps 3 and 4 are implemented (opt-in) and tested with scripted fake models only
 
 Work on the local test model (Inkling 2 Mini) is paused by the user's decision (2026-12-07): its results vary by about one task between identical runs. Do not start the 8090 test server or any eval run unless the user asks. If asked to resume, start from `docs/sable/evals/2026-12-07-inkling-2-mini-guards5.md`; a local `matrix` run is a cheap smoke test of the new configurations.
 
+## Design principles
+
+Read MIGRATION.md §1b before changing prompts or the loop: sable must keep A1's plan checklist, code as action, environment (tools, data, software, custom resources) and know-how as background expertise. Every change that alters what the model reads gets checked against that table.
+
 ## What the numbers decide
 
+- **Skills mode loses on `judgment` tasks** → know-how is being run as a script; check `knowhow_mode` and the know-how framing.
 - **Skills mode loses on `knowhow` or `tool` tasks** → the model answers without loading skills. Improve skill descriptions and `_skills_prompt_section()` wording, or make the catalog more directive, before Step 3.
 - **Many malformed turns** → the XML protocol is a problem for this model. Step 3 starts with the native tool-calling protocol (`action_protocol="tools"`).
 - **Context overflow or long runs** on `multistep` → Step 3 starts with context compaction.
